@@ -88,8 +88,11 @@ async def test_avisos_do_marketplace_e_lembrete(client, h):
         # o trabalho passa a começar daqui a 2 horas (hora de Brasília): sai o lembrete, uma vez só
         async with db.system_tx() as conn:
             local = await conn.fetchval("select (now() at time zone 'America/Sao_Paulo') + interval '2 hours'")
-            await conn.execute("update marketplace.opportunities set work_date = $2, start_time = $3 where id = $1::uuid",
-                               opp, local.date(), local.time().replace(microsecond=0))
+            # o fim também anda (o fim fixo das 16:00 ficaria antes do início a partir das 14:00)
+            end = min(local + timedelta(hours=1), local.replace(hour=23, minute=59, second=0, microsecond=0))
+            await conn.execute("update marketplace.opportunities set work_date = $2, start_time = $3, end_time = $4 "
+                               "where id = $1::uuid", opp, local.date(), local.time().replace(microsecond=0),
+                               end.time().replace(microsecond=0))
         await engagement_reminders({})
         await engagement_reminders({})
         assert (await kinds(PAULA, since)).count("engagement_reminder_2h") == 1

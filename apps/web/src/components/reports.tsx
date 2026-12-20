@@ -124,7 +124,8 @@ function Preview({ res, error }: { res: Result | null; error: string }) {
   const fmt = (k: string, v: string | number | undefined) =>
     v === undefined || v === "" ? "—" : money.has(k) && typeof v === "number" ? brl(v)
       : typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? fmtDate(v, { day: "2-digit", month: "2-digit", year: "numeric" })
-        : typeof v === "number" ? v.toLocaleString("pt-BR") : v;
+        : typeof v === "string" && /^\d{4}-\d{2}$/.test(v) ? `${v.slice(5)}/${v.slice(0, 4)}`
+          : typeof v === "number" ? v.toLocaleString("pt-BR") : v;
   return (
     <>
       {res.summary && (

@@ -376,6 +376,10 @@ async def run(tenant_id: UUID, key: str, start: date, end: date, branch_id: UUID
 def _cell(v, money: bool) -> str:
     if isinstance(v, float):
         return f"{v:.2f}".replace(".", ",") if money else str(v).replace(".", ",")
+    if isinstance(v, str) and len(v) == 10 and v[4] == "-" and v[7] == "-":   # data ISO -> dd/mm/aaaa da planilha
+        return f"{v[8:]}/{v[5:7]}/{v[:4]}"
+    if isinstance(v, str) and len(v) == 7 and v[4] == "-" and v[:4].isdigit():   # mês ISO -> mm/aaaa
+        return f"{v[5:]}/{v[:4]}"
     return str(v)
 
 
@@ -403,20 +407,24 @@ async def export(tenant_id: UUID, key: str, start: date, end: date, branch_id: U
 async def my_earnings(year: int = Query(ge=2020, le=2100), claims: dict = Depends(current_claims)):
     """Valores do profissional no ano: trabalhos concluídos, compensações (cancelamento tardio ou dispensa pela
     empresa) e reservas pagas. Não é informe de rendimentos oficial."""
-    async with user_tx(claims) as conn:
+    # O profissional não lê empresas e vagas encerradas pela RLS: lê pelo sistema, sempre filtrado pelo id dele.
+    me = claims["sub"]
+    company = """coalesce((select c.trade_name from organization.companies c where c.tenant_id = t.id
+                            order by c.created_at limit 1), t.name)"""
+    async with system_tx() as conn:
         jobs = await conn.fetch(
-            """select o.work_date, t.name as company, o.title, g.status, g.agreed_rate, g.company_owes
+            f"""select o.work_date, {company} as company, o.title, g.status, g.agreed_rate, g.company_owes
                from engagements.engagements g join marketplace.opportunities o on o.id = g.opportunity_id
                join platform.tenants t on t.id = g.tenant_id
-               where g.professional_id = auth.uid() and extract(year from o.work_date) = $1
-                 and (g.status = 'completed' or g.company_owes > 0) order by o.work_date""", year)
+               where g.professional_id = $2::uuid and extract(year from o.work_date) = $1
+                 and (g.status = 'completed' or g.company_owes > 0) order by o.work_date""", year, me)
         res = await conn.fetch(
-            """select o.work_date, t.name as company, o.title, marketplace.reserve_fee_due(x.status, x.fee) as due
+            f"""select o.work_date, {company} as company, o.title, marketplace.reserve_fee_due(x.status, x.fee) as due
                from marketplace.reserves x join marketplace.opportunities o on o.id = x.opportunity_id
                join platform.tenants t on t.id = x.tenant_id
-               where x.professional_id = auth.uid() and extract(year from o.work_date) = $1
+               where x.professional_id = $2::uuid and extract(year from o.work_date) = $1
                  and marketplace.reserve_fee_due(x.status, x.fee) > 0 and o.work_date <= current_date
-               order by o.work_date""", year)
+               order by o.work_date""", year, me)
     items = [{"date": r["work_date"].isoformat(), "company": r["company"], "title": r["title"],
               "kind": "trabalho" if r["status"] == "completed" else "compensacao",
               "amount": float(r["agreed_rate"] if r["status"] == "completed" else r["company_owes"])} for r in jobs]

@@ -103,3 +103,11 @@ async def test_extrato_do_profissional(client, h):
     assert "Não é informe" in d["notice"]
     assert abs(d["total"] - sum(m["total"] for m in d["months"])) < 0.01
     assert all(i["kind"] in ("trabalho", "compensacao", "reserva") for i in d["items"])
+    async with db.system_tx() as conn:   # o extrato traz todos os trabalhos concluídos dela no ano, com o nome da empresa
+        done = await conn.fetchval(
+            """select count(*) from engagements.engagements g join marketplace.opportunities o on o.id = g.opportunity_id
+               join identity.user_profiles p on p.user_id = g.professional_id
+               where p.cpf = '54323194897' and g.status = 'completed' and extract(year from o.work_date) = $1""",
+            date.today().year)
+    assert sum(1 for i in d["items"] if i["kind"] == "trabalho") == done
+    assert all(i["company"] for i in d["items"])

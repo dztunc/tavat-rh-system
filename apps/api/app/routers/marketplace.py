@@ -12,6 +12,7 @@ from .. import inbox, waves
 from ..auth import current_claims
 from ..billing import require_plan
 from ..db import system_tx, user_tx
+from ..scheduling.gaps import STRUCTURAL_MAX_WEEKS, blocked_message, structural_streak
 from ..scheduling.service import fmt_time
 
 router = APIRouter(tags=["marketplace"])
@@ -452,8 +453,10 @@ async def service_title(conn, area_id: int, work_date: date) -> str:
 
 
 async def create_opportunity(conn, tenant_id: UUID, body: OpportunityIn, user_id: str,
-                             source: str = "manual", version_id: UUID | None = None, draft: bool = False) -> UUID:
-    """Grava a vaga. draft=True: rascunho, ninguém é avisado até a empresa publicar (publish_opportunity)."""
+                             source: str = "manual", version_id: UUID | None = None, draft: bool = False,
+                             gap_kind: str | None = None) -> UUID:
+    """Grava a vaga. draft=True: rascunho, ninguém é avisado até a empresa publicar (publish_opportunity).
+    gap_kind: tipo da lacuna que originou a vaga da ponte (scheduling/gaps.py); vaga manual não tem."""
     if body.end_time <= body.start_time:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Horário inválido")
     if body.work_date < date.today():
@@ -472,14 +475,14 @@ async def create_opportunity(conn, tenant_id: UUID, body: OpportunityIn, user_id
     return await conn.fetchval(
         """insert into marketplace.opportunities (tenant_id, branch_id, team_id, area_id, title, description, work_date,
              start_time, end_time, slots, daily_rate, city, state, location, source, schedule_version_id, created_by,
-             fill_mode, site_notes, status, published_at, published_by)
+             fill_mode, site_notes, status, published_at, published_by, gap_kind)
            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::uuid, $18, $19,
                    case when $20 then 'draft' else 'open' end, case when $20 then null else now() end,
-                   case when $20 then null else $17::uuid end)
+                   case when $20 then null else $17::uuid end, $21)
            returning id""",
         tenant_id, body.branch_id, body.team_id, body.area_id, body.title, body.description, body.work_date,
         body.start_time, body.end_time, body.slots, body.daily_rate, city, state, loc, source, version_id, user_id,
-        body.fill_mode, body.site_notes, draft)
+        body.fill_mode, body.site_notes, draft, gap_kind)
 
 
 @router.get("/tenants/{tenant_id}/opportunities")
@@ -488,7 +491,7 @@ async def list_opportunities(tenant_id: UUID, claims: dict = Depends(current_cla
         await _staff(conn, tenant_id)
         rows = await conn.fetch(
             """select o.id, o.title, a.name as area, o.work_date, o.start_time, o.end_time, o.slots, o.daily_rate,
-                      o.city, o.status, o.source, o.fill_mode,
+                      o.city, o.status, o.source, o.fill_mode, o.gap_kind,
                       (select count(*) from marketplace.applications x where x.opportunity_id = o.id and x.status = 'applied') as pending,
                       (select count(*) from engagements.engagements g where g.opportunity_id = o.id and g.status <> 'cancelled') as hired
                from marketplace.opportunities o join professionals.areas a on a.id = o.area_id
@@ -591,7 +594,7 @@ async def opportunity_detail(tenant_id: UUID, opportunity_id: UUID, claims: dict
         applicants = await conn.fetch("select * from matching.applicants($1)", opportunity_id)
         candidates = await conn.fetch("select * from matching.candidates($1, 50)", opportunity_id)
     keep = ("id", "title", "description", "area", "work_date", "start_time", "end_time", "slots", "daily_rate",
-            "city", "state", "status", "source", "fill_mode", "site_notes", "published_at")
+            "city", "state", "status", "source", "fill_mode", "site_notes", "published_at", "gap_kind")
     return {"opportunity": _rows([{k: o[k] for k in keep}])[0],
             "applicants": _rows(applicants), "candidates": _rows(candidates)}
 
@@ -750,18 +753,26 @@ async def opportunities_from_gaps(tenant_id: UUID, version_id: UUID, body: GapsI
             tenant_id, team_id)
         shift = grid["shift"] or {"start": "09:00", "end": "18:00"}
         wanted = {d.isoformat() for d in body.dates} if body.dates else None
-        created = []
-        for day in grid["days"]:
+        created, blocked = [], []
+        for day in grid["days"]:   # em ordem de data: o corte das 3 semanas conta os rascunhos desta chamada
             if day["deficit"] <= 0 or (wanted and day["date"] not in wanted):
                 continue
-            if date.fromisoformat(day["date"]) < date.today():
-                continue
             wd = date.fromisoformat(day["date"])
-            oid = await create_opportunity(conn, tenant_id, OpportunityIn(
-                title=await service_title(conn, area, wd), area_id=area,
-                description="Demanda pontual de atendimento neste dia.",
-                work_date=wd, start_time=time.fromisoformat(shift["start"]),
-                end_time=time.fromisoformat(shift["end"]), slots=day["deficit"], daily_rate=rate,
-                branch_id=branch, team_id=team_id), claims["sub"], "coverage_gap", version_id, draft=True)
-            created.append({"id": str(oid), "date": day["date"], "slots": day["deficit"]})
-    return {"created": created, "drafts": True}
+            if wd < date.today():
+                continue
+            for kind in ("unforeseen", "peak", "structural"):
+                slots = day["gap"][kind]
+                if slots <= 0:
+                    continue
+                if kind == "structural" and await structural_streak(conn, tenant_id, team_id, wd) > STRUCTURAL_MAX_WEEKS:
+                    blocked.append({"date": day["date"], "slots": slots, "message": blocked_message(wd)})
+                    continue
+                oid = await create_opportunity(conn, tenant_id, OpportunityIn(
+                    title=await service_title(conn, area, wd), area_id=area,
+                    description="Demanda pontual de atendimento neste dia.",
+                    work_date=wd, start_time=time.fromisoformat(shift["start"]),
+                    end_time=time.fromisoformat(shift["end"]), slots=slots, daily_rate=rate,
+                    branch_id=branch, team_id=team_id), claims["sub"], "coverage_gap", version_id, draft=True,
+                    gap_kind=kind)
+                created.append({"id": str(oid), "date": day["date"], "slots": slots, "gap_kind": kind})
+    return {"created": created, "blocked": blocked, "drafts": True}

@@ -279,9 +279,11 @@ function ApplyPanel({ tenantId, plan, onApplied }: { tenantId: string; plan: Pla
       const vacancies = gaps.map((g) => { const d = get(key(g.role.key, g.date), g.slots); return { team_id: g.role.key, date: g.date, ...d,
         slots: d.source === "internal" ? Math.max(1, d.employee_ids.length) : d.slots }; })
         .filter((v) => v.source !== "internal" || v.employee_ids.length);
-      const r = await api<{ drafts: unknown[]; transfers: unknown[]; opportunities: { slots: number }[]; left_open: number }>(
+      const r = await api<{ drafts: unknown[]; transfers: unknown[]; opportunities: { slots: number }[];
+        blocked: { message: string }[]; left_open: number }>(
         `/tenants/${tenantId}/plans/${plan.id}/apply`, { method: "POST", body: JSON.stringify({ scenario: "rotation", vacancies }) });
-      setMsg({ kind: "ok", text: `${r.drafts.length} rascunhos de escala criados · ${r.transfers.length} remanejamentos · ${r.opportunities.length} rascunho(s) de vaga para revisar em Vagas${r.left_open ? ` · ${r.left_open} lacunas deixadas em aberto` : ""}.` });
+      setMsg({ kind: "ok", text: `${r.drafts.length} rascunhos de escala criados · ${r.transfers.length} remanejamentos · ${r.opportunities.length} rascunho(s) de vaga para revisar em Vagas${r.left_open ? ` · ${r.left_open} lacunas deixadas em aberto` : ""}.${
+        r.blocked.length ? ` ${r.blocked.length} lacuna(s) não foram ao marketplace: ${r.blocked.map((b) => b.message).join(" ")}` : ""}` });
       onApplied();
     } catch (e) { setMsg({ kind: "err", text: errMsg(e) }); } finally { setBusy(false); }
   }

@@ -11,6 +11,7 @@ from fastapi import HTTPException, status
 
 from ..db import user_tx
 from .engine import EmployeeInput, Rules, solve
+from .gaps import team_peaks
 
 
 def forbidden() -> HTTPException:
@@ -120,9 +121,12 @@ async def generate_draft(claims: dict, tenant_id: UUID, team_id: UUID, start: da
             "select id from scheduling.schedules where tenant_id = $1 and team_id = $2 "
             "and period_start = $3 and period_end = $4", tenant_id, team_id, start, end)
         inputs = await _load_inputs(conn, tenant_id, team_id, start, end, schedule_id)
+        peaks = await team_peaks(conn, tenant_id, team_id, start, end)
 
     # O solver roda fora da transação (pode levar alguns segundos).
-    result = await asyncio.to_thread(solve, inputs, start, end, ctx["coverage"], ctx["rules"], 10.0)
+    extra = {d: p["extra"] for d, p in peaks.items() if start <= d <= end}
+    result = await asyncio.to_thread(solve, inputs, start, end, ctx["coverage"], ctx["rules"], 10.0,
+                                     extra_need=extra)
     if result.status == "infeasible":
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, result.messages[0])
 
@@ -165,7 +169,7 @@ async def generate_draft(claims: dict, tenant_id: UUID, team_id: UUID, start: da
 
 
 def validate(rows: list[dict], start: date, end: date, rules: Rules, coverage: dict[int, int],
-             absences: dict[str, set[date]]) -> list[dict]:
+             absences: dict[str, set[date]], extra_need: dict[date, int] | None = None) -> list[dict]:
     """Conflitos de uma versão (usado após edições manuais). severity: error | warning."""
     by_emp: dict[str, dict[date, dict]] = {}
     names: dict[str, str] = {}
@@ -204,8 +208,9 @@ def validate(rows: list[dict], start: date, end: date, rules: Rules, coverage: d
                             "message": f"{n} domingos seguidos sem folga"})
                 break
     for d in days:
-        need = coverage.get((d.weekday() + 1) % 7, 0)
-        have = sum(1 for cells in by_emp.values() if cells.get(d, {}).get("kind") == "work")
+        need = coverage.get((d.weekday() + 1) % 7, 0) + (extra_need or {}).get(d, 0)
+        have = sum(1 for eid, cells in by_emp.items()
+                   if cells.get(d, {}).get("kind") == "work" and d not in absences.get(eid, set()))
         if have < need:
             out.append({"severity": "warning", "employee": None, "date": d.isoformat(),
                         "message": f"Cobertura {have}/{need}: faltam {need - have}"})

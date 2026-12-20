@@ -7,6 +7,14 @@ updated: 2026-12-20
 owner: time de Produto
 ---
 
+## 20/12 · Escalas · Tipo de lacuna e dias de pico
+
+- A grade da escala mostra o tipo de cada lacuna: **imprevista** (surgiu depois da publicação), **pico** (dia
+  que você declarou) ou **estrutural** (já nasce na escala planejada).
+- Novo botão **Dias de pico** na escala: o mínimo daquele dia sobe e o motor considera o pico.
+- A lacuna estrutural vai ao marketplace por no máximo 3 semanas seguidas no mesmo dia da semana. Veja
+  [Gerar e publicar uma escala](/docs/rh/gerar-escala#lacunas).
+
 ## 20/12 · Painel da empresa · Menu lateral e rascunhos de vaga
 
 - O painel da empresa ganhou menu lateral em grupos (Escala, Equipe, Marketplace, Empresa), e cada página tem

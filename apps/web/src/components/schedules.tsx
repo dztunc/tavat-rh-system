@@ -15,7 +15,8 @@ export type Grid = {
   version: { id: string; version_no: number; status: string; source: string; notes: string | null; team_name: string;
     period_start: string; period_end: string; team_id: string };
   employees: { id: string; name: string; days: Record<string, Cell> }[];
-  days: { date: string; need: number; have: number; deficit: number }[];
+  days: { date: string; need: number; have: number; deficit: number;
+    peak?: { extra: number; reason: string }; gap?: Record<GapKind, number> }[];
   conflicts: Conflict[]; acknowledged: number; shift: { start: string; end: string } | null;
 };
 type Settings = { default_shift_id: string | null; work_days_per_week: number; max_consecutive_days: number;
@@ -26,6 +27,19 @@ const STATUS: Record<string, [string, string]> = {
   draft: ["Rascunho", "warn"], published: ["Publicada", "ok"], superseded: ["Substituída", ""], discarded: ["Descartada", ""],
 };
 const SOURCE: Record<string, string> = { engine: "motor", assistant: "assistente", manual: "manual" };
+
+// Tipo de lacuna (docs/estudo-escala-e-marketplace.md, 5.3).
+export type GapKind = "unforeseen" | "peak" | "structural";
+export const GAP_KIND: Record<GapKind, { label: string; short: string; tag: string; help: string }> = {
+  unforeseen: { label: "Imprevista", short: "I", tag: "info",
+    help: "Surgiu depois de a escala ser publicada: falta, atestado, afastamento." },
+  peak: { label: "Pico", short: "P", tag: "warn", help: "Dia de pico declarado pela empresa." },
+  structural: { label: "Estrutural", short: "E", tag: "bad",
+    help: "Já nasce na escala planejada. Vai ao marketplace por no máximo 3 semanas seguidas no mesmo dia da semana." },
+};
+const KINDS: GapKind[] = ["unforeseen", "peak", "structural"];
+const gapText = (g?: Record<GapKind, number>) =>
+  g ? KINDS.filter((k) => g[k] > 0).map((k) => `${g[k]} ${GAP_KIND[k].label.toLowerCase()}`).join(", ") : "";
 
 export function SchedulesPanel({ tenantId, openVersion }: { tenantId: string; openVersion?: string | null }) {
   const org = useApi<Org>(`/tenants/${tenantId}/org`);
@@ -114,6 +128,7 @@ function VersionView({ tenantId, versionId, onChanged }:
   const g = useApi<Grid>(`/tenants/${tenantId}/versions/${versionId}`);
   const [msg, setMsg] = useState<{ kind: "err" | "ok"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [peaks, setPeaks] = useState(false);
   const grid = g.data;
   const draft = grid?.version.status === "draft";
   const errors = useMemo(() => grid?.conflicts.filter((c) => c.severity === "error") ?? [], [grid]);
@@ -144,16 +159,21 @@ function VersionView({ tenantId, versionId, onChanged }:
     onChanged(r.version_id);
   });
   const gaps = () => act(async () => {
-    const r = await api<{ created: { date: string; slots: number }[] }>(
+    const r = await api<{ created: { date: string; slots: number }[]; blocked: { message: string }[] }>(
       `/tenants/${tenantId}/versions/${versionId}/opportunities`, { method: "POST", body: "{}" });
-    setMsg({ kind: "ok", text: r.created.length
-      ? `${r.created.length} rascunho(s) de vaga criado(s) em Vagas (${r.created.map((c) => fmtDate(c.date)).join(", ")}). Nada foi publicado: revise e publique cada um.`
-      : "Não há turnos sem cobertura em datas futuras." });
+    const parts = [];
+    if (r.created.length) parts.push(`${r.created.length} rascunho(s) de vaga criado(s) em Vagas (${
+      [...new Set(r.created.map((c) => fmtDate(c.date)))].join(", ")}). Nada foi publicado: revise e publique cada um.`);
+    if (r.blocked.length) parts.push(`${r.blocked.length} lacuna(s) não foram ao marketplace: ${r.blocked.map((b) => b.message).join(" ")}`);
+    setMsg({ kind: r.blocked.length && !r.created.length ? "err" : "ok",
+      text: parts.join(" ") || "Não há turnos sem cobertura em datas futuras." });
   });
 
   if (g.error) return <Alert>{g.error}</Alert>;
   if (!grid) return <p className="muted" style={{ marginTop: 14 }}>Carregando escala…</p>;
   const deficit = grid.days.reduce((s, d) => s + d.deficit, 0);
+  const byKind = Object.fromEntries(KINDS.map((k) => [k, grid.days.reduce((s, d) => s + (d.gap?.[k] ?? 0), 0)])) as
+    Record<GapKind, number>;
 
   return (
     <div className="card">
@@ -165,12 +185,13 @@ function VersionView({ tenantId, versionId, onChanged }:
         {draft && <button className="btn" onClick={publish} disabled={busy || errors.length > 0}>Publicar</button>}
         {draft && <button className="btn ghost" onClick={discard} disabled={busy}>Descartar</button>}
         {!draft && <button className="btn ghost" onClick={duplicate} disabled={busy}>Criar nova versão</button>}
+        <button className="btn ghost" onClick={() => setPeaks(true)} disabled={busy}>Dias de pico</button>
         {deficit > 0 && <button className="btn ghost" onClick={gaps} disabled={busy}>Levar lacunas ao marketplace</button>}
       </div>
       <p className="muted small">
         {grid.version.notes ? `${grid.version.notes} · ` : ""}
         {grid.shift ? `Turno ${grid.shift.start}–${grid.shift.end} · ` : ""}
-        {deficit ? `${deficit} turnos sem cobertura no mês` : "Cobertura completa"}
+        {deficit ? `${deficit} turnos sem cobertura no mês (${gapText(byKind)})` : "Cobertura completa"}
         {grid.version.status === "published" ? ` · ${grid.acknowledged} colaboradores deram ciência` : ""}
         {draft ? " · Clique num dia para alternar trabalho/folga." : ""}
       </p>
@@ -182,8 +203,9 @@ function VersionView({ tenantId, versionId, onChanged }:
             <tr>
               <th className="name">Colaborador</th>
               {grid.days.map((d) => (
-                <th key={d.date} className={weekday(d.date) === "Dom" ? "sun" : ""}>
-                  <small>{weekday(d.date)}</small>{d.date.slice(8)}
+                <th key={d.date} className={weekday(d.date) === "Dom" ? "sun" : ""}
+                  title={d.peak ? `Pico: +${d.peak.extra} (${d.peak.reason})` : undefined}>
+                  <small>{weekday(d.date)}</small>{d.date.slice(8)}{d.peak ? "▲" : ""}
                 </th>
               ))}
             </tr>
@@ -211,15 +233,30 @@ function VersionView({ tenantId, versionId, onChanged }:
             <tr className="cov">
               <td className="name">Na loja / mínimo</td>
               {grid.days.map((d) => (
-                <td key={d.date} className={d.deficit ? "bad" : ""} title={`${d.have} de ${d.need}`}>
+                <td key={d.date} className={d.deficit ? "bad" : ""}
+                  title={`${d.have} de ${d.need}${d.deficit ? ` · falta: ${gapText(d.gap)}` : ""}`}>
                   {d.have}/{d.need}
                 </td>
               ))}
             </tr>
+            {deficit > 0 && (
+              <tr className="cov">
+                <td className="name">Tipo da lacuna</td>
+                {grid.days.map((d) => (
+                  <td key={d.date} title={gapText(d.gap)}>
+                    {KINDS.filter((k) => (d.gap?.[k] ?? 0) > 0).map((k) => GAP_KIND[k].short).join("+")}
+                  </td>
+                ))}
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
-      <p className="legend small muted"><span className="cell work">T</span> trabalho <span className="cell off">F</span> folga <span className="cell absence">A</span> férias/afastamento</p>
+      <p className="legend small muted"><span className="cell work">T</span> trabalho <span className="cell off">F</span> folga <span className="cell absence">A</span> férias/afastamento
+        {deficit > 0 && <> · Lacuna: <b>I</b> imprevista, <b>P</b> pico, <b>E</b> estrutural (vai ao marketplace por no máximo 3 semanas seguidas no mesmo dia da semana)</>}
+        {grid.days.some((d) => d.peak) && <> · ▲ dia de pico</>}</p>
+      {peaks && <PeakDays tenantId={tenantId} teamId={grid.version.team_id} start={grid.version.period_start}
+        end={grid.version.period_end} onClose={() => { setPeaks(false); g.reload(); }} />}
 
       {grid.conflicts.length > 0 && (
         <details open={errors.length > 0} style={{ marginTop: 12 }}>
@@ -233,6 +270,57 @@ function VersionView({ tenantId, versionId, onChanged }:
         </details>
       )}
     </div>
+  );
+}
+
+type Peak = { peak_date: string; extra_staff: number; reason: string };
+
+function PeakDays({ tenantId, teamId, start, end, onClose }:
+  { tenantId: string; teamId: string; start: string; end: string; onClose: () => void }) {
+  const base = `/tenants/${tenantId}/teams/${teamId}/peaks`;
+  const list = useApi<Peak[]>(`${base}?start=${start}&end=${end}`);
+  const [form, setForm] = useState({ peak_date: "", extra_staff: 1, reason: "" });
+  const [msg, setMsg] = useState("");
+
+  async function run(fn: () => Promise<unknown>) {
+    setMsg("");
+    try { await fn(); await list.reload(); } catch (e) { setMsg(errMsg(e)); }
+  }
+  const add = () => run(async () => {
+    await api(base, { method: "PUT", body: JSON.stringify(form) });
+    setForm({ peak_date: "", extra_staff: 1, reason: "" });
+  });
+
+  return (
+    <Modal title="Dias de pico" onClose={onClose}>
+      <p className="muted small">
+        Data comemorativa, evento, inventário: dias em que a loja precisa de mais gente que o normal. O pico soma
+        pessoas ao mínimo daquele dia, e o que faltar nele é lacuna de pico, não estrutural. Pico repetido no mesmo
+        dia da semana por 4 semanas seguidas deixa de ser pico.
+      </p>
+      {list.data?.length ? (
+        <ul className="err-list">
+          {list.data.map((p) => (
+            <li key={p.peak_date} className="row">
+              <span style={{ flex: 1 }}><b>{fmtDate(p.peak_date)}</b> · +{p.extra_staff} · {p.reason}</span>
+              <button className="btn ghost sm" onClick={() => run(() => api(`${base}/${p.peak_date}`, { method: "DELETE" }))}>
+                Remover</button>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="muted small">Nenhum dia de pico neste período.</p>}
+      <div className="row" style={{ marginTop: 10 }}>
+        <input className="input" type="date" min={start} max={end} value={form.peak_date} aria-label="Dia"
+          onChange={(e) => setForm({ ...form, peak_date: e.target.value })} />
+        <input className="input" style={{ maxWidth: 90 }} type="number" min={1} value={form.extra_staff}
+          aria-label="Pessoas a mais" onChange={(e) => setForm({ ...form, extra_staff: +e.target.value })} />
+        <input className="input" style={{ flex: 2 }} placeholder="Motivo (ex.: Dia das Mães)" value={form.reason}
+          onChange={(e) => setForm({ ...form, reason: e.target.value })} />
+        <button className="btn sm" onClick={add} disabled={!form.peak_date || form.reason.trim().length < 3}>Adicionar</button>
+      </div>
+      <p className="muted small">Para a escala considerar o pico ao distribuir as folgas, gere a escala de novo depois de cadastrar.</p>
+      <Alert>{msg}</Alert>
+    </Modal>
   );
 }
 

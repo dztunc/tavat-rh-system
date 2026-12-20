@@ -95,6 +95,7 @@ def solve(
     balance_gaps: bool = False,                                  # espalhar as faltas entre os dias (revezamento)
     balance_exclude: set[int] | frozenset[int] = frozenset(),    # dias fora do equilíbrio (onde se quer concentrar)
     workers: int = 8,
+    extra_need: dict[date, int] | None = None,                   # dias de pico: pessoas a mais naquele dia
 ) -> EngineResult:
     rules = rules or Rules()
     days = _days(start, end)
@@ -146,6 +147,8 @@ def solve(
     deficit = {}
     for d in days:
         need = min_staff.get((d.weekday() + 1) % 7, 0)   # Python: seg=0; banco: dom=0
+        if extra_need:
+            need += extra_need.get(d, 0)
         deficit[d] = m.new_int_var(0, max(need, 0), f"def_{d}")
         if need > 0:
             m.add(sum(x[e.id, d] for e in employees) + deficit[d] >= need)
@@ -158,7 +161,8 @@ def solve(
         spread = [v for d, v in deficit.items() if (d.weekday() + 1) % 7 not in balance_exclude
                   and min_staff.get((d.weekday() + 1) % 7, 0) > 0]
         if spread:
-            peak = m.new_int_var(0, max(min_staff.values()), "peak_deficit")
+            peak = m.new_int_var(0, max(max(min_staff.values()) + max((extra_need or {0: 0}).values()), 0),
+                                 "peak_deficit")
             m.add_max_equality(peak, spread)
             objective.append(W_DEFICIT // 2 * peak)
 

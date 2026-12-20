@@ -1,12 +1,14 @@
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Literal
 from uuid import UUID
 
+import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from ..auth import current_claims
 from ..db import user_tx
+from ..scheduling.gaps import classify_days, team_peaks
 from ..scheduling.service import fmt_time, generate_draft, require_team_manager, team_context, validate
 
 router = APIRouter(tags=["escalas"])
@@ -109,6 +111,55 @@ async def put_team_settings(tenant_id: UUID, team_id: UUID, body: TeamSettingsIn
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- dias de pico
+# A empresa declara que num dia precisa de mais gente (data comemorativa, evento, inventário). O pico soma
+# pessoas à cobertura daquele dia; a lacuna que nasce dele é "pico" e não "estrutural" (scheduling/gaps.py).
+class PeakIn(BaseModel):
+    peak_date: date
+    extra_staff: int = Field(ge=1, le=1000)
+    reason: str = Field(min_length=3, max_length=120)
+
+
+@router.get("/tenants/{tenant_id}/teams/{team_id}/peaks")
+async def list_peaks(tenant_id: UUID, team_id: UUID, start: date, end: date,
+                     claims: dict = Depends(current_claims)):
+    async with user_tx(claims) as conn:
+        await require_team_manager(conn, tenant_id, team_id)
+        rows = await conn.fetch(
+            """select peak_date, extra_staff, reason from scheduling.demand_peaks
+               where tenant_id = $1 and team_id = $2 and peak_date between $3 and $4 order by peak_date""",
+            tenant_id, team_id, start, end)
+    return [dict(r) for r in rows]
+
+
+@router.put("/tenants/{tenant_id}/teams/{team_id}/peaks")
+async def put_peak(tenant_id: UUID, team_id: UUID, body: PeakIn, claims: dict = Depends(current_claims)):
+    if body.peak_date < date.today():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "O dia de pico já passou")
+    async with user_tx(claims) as conn:
+        await require_team_manager(conn, tenant_id, team_id)
+        try:
+            await conn.execute(
+                """insert into scheduling.demand_peaks (tenant_id, team_id, peak_date, extra_staff, reason, created_by)
+                   values ($1, $2, $3, $4, $5, $6::uuid)
+                   on conflict (tenant_id, team_id, peak_date) do update
+                     set extra_staff = excluded.extra_staff, reason = excluded.reason""",
+                tenant_id, team_id, body.peak_date, body.extra_staff, body.reason.strip(), claims["sub"])
+        except asyncpg.CheckViolationError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Descreva o motivo do pico") from exc
+    return {"ok": True}
+
+
+@router.delete("/tenants/{tenant_id}/teams/{team_id}/peaks/{peak_date}")
+async def delete_peak(tenant_id: UUID, team_id: UUID, peak_date: date, claims: dict = Depends(current_claims)):
+    async with user_tx(claims) as conn:
+        await require_team_manager(conn, tenant_id, team_id)
+        await conn.execute(
+            "delete from scheduling.demand_peaks where tenant_id = $1 and team_id = $2 and peak_date = $3",
+            tenant_id, team_id, peak_date)
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- ausências
 class AbsenceIn(BaseModel):
     employee_id: UUID
@@ -189,29 +240,42 @@ async def _version_grid(conn, tenant_id: UUID, version_id: UUID) -> dict:
            from scheduling.assignments a join workforce.employees e on e.tenant_id = a.tenant_id and e.id = a.employee_id
            where a.tenant_id = $1 and a.version_id = $2 order by e.full_name, a.work_date""", tenant_id, version_id)
     ctx = await team_context(conn, tenant_id, v["team_id"])
-    absences: dict[str, set[date]] = {}
+    # Ausências: dia -> quando foram registradas (para separar a lacuna imprevista da planejada).
+    absent_at: dict[str, dict[date, datetime]] = {}
     for a in await conn.fetch(
-        """select employee_id::text, start_date, end_date from workforce.absences
+        """select employee_id::text, start_date, end_date, created_at from workforce.absences
            where tenant_id = $1 and start_date <= $3 and end_date >= $2""",
         tenant_id, v["period_start"], v["period_end"]):
         d = a["start_date"]
         while d <= a["end_date"]:
-            absences.setdefault(a["employee_id"], set()).add(d)
+            days_of = absent_at.setdefault(a["employee_id"], {})
+            days_of[d] = min(days_of.get(d, a["created_at"]), a["created_at"])
             d += timedelta(days=1)
+    absences = {e: set(ds) for e, ds in absent_at.items()}
+    peaks = await team_peaks(conn, tenant_id, v["team_id"], v["period_start"], v["period_end"])
+    extra = {d: p["extra"] for d, p in peaks.items() if v["period_start"] <= d <= v["period_end"]}
     conflicts = validate([dict(r) for r in rows], v["period_start"], v["period_end"], ctx["rules"],
-                         ctx["coverage"], absences)
+                         ctx["coverage"], absences, extra)
     employees: dict[str, dict] = {}
+    work_now: dict[date, set[str]] = {}
     for r in rows:
         emp = employees.setdefault(r["employee_id"], {"id": r["employee_id"], "name": r["full_name"], "days": {}})
         emp["days"][r["work_date"].isoformat()] = {
             "kind": r["kind"], "start": fmt_time(r["start_time"]), "end": fmt_time(r["end_time"])}
+        if r["kind"] == "work":
+            work_now.setdefault(r["work_date"], set()).add(r["employee_id"])
     days = []
     d = v["period_start"]
     while d <= v["period_end"]:
-        need = ctx["coverage"].get((d.weekday() + 1) % 7, 0)
-        have = sum(1 for e in employees.values() if e["days"].get(d.isoformat(), {}).get("kind") == "work")
-        days.append({"date": d.isoformat(), "need": need, "have": have, "deficit": max(0, need - have)})
+        need = ctx["coverage"].get((d.weekday() + 1) % 7, 0) + extra.get(d, 0)
+        # Escalado(a) mas ausente (atestado, afastamento registrado depois) não cobre o dia.
+        have = sum(1 for e in work_now.get(d, set()) if d not in absences.get(e, set()))
+        day = {"date": d.isoformat(), "need": need, "have": have, "deficit": max(0, need - have)}
+        if d in peaks:
+            day["peak"] = {"extra": peaks[d]["extra"], "reason": peaks[d]["reason"]}
+        days.append(day)
         d += timedelta(days=1)
+    await classify_days(conn, tenant_id, dict(v), days, absent_at, peaks, work_now)
     acks = await conn.fetchval(
         "select count(*) from scheduling.acknowledgements where tenant_id = $1 and version_id = $2",
         tenant_id, version_id)

@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { GAP_KIND, type GapKind } from "./schedules";
 import { Alert, brl, errMsg, fmtDate, Modal, useApi, WD, weekday } from "./ui";
 
 type Area = { id: number; name: string };
 type OppRow = { id: string; title: string; area: string; work_date: string; start_time: string; end_time: string;
   slots: number; daily_rate: number; city: string; status: string; source: string; pending: number; hired: number;
-  fill_mode?: string };
+  fill_mode?: string; gap_kind?: GapKind | null };
 type Applicant = { application_id: string; professional_id: string; status: string; display_name: string;
   phone: string | null; headline: string | null; daily_rate: number | null; avg_rating: number | null; jobs_done: number;
   message: string | null; engagement_id: string | null; engagement_status: string | null };
@@ -50,7 +51,7 @@ export function CompanyOpportunities({ tenantId }: { tenantId: string }) {
             <tbody>
               {list.data.map((o) => (
                 <tr key={o.id} className="click" onClick={() => setOpen(o.id)}>
-                  <td><b>{o.title}</b><br /><span className="muted small">{o.area} · {o.city}{o.source === "coverage_gap" ? " · da escala" : ""}</span></td>
+                  <td><b>{o.title}</b><br /><span className="muted small">{o.area} · {o.city}{o.source === "coverage_gap" ? ` · da escala${o.gap_kind ? ` (${GAP_KIND[o.gap_kind].label.toLowerCase()})` : ""}` : ""}</span></td>
                   <td>{weekday(o.work_date)} {fmtDate(o.work_date)}<br /><span className="muted small">{o.start_time}–{o.end_time}</span></td>
                   <td>{brl(o.daily_rate)}</td>
                   <td>{o.hired}/{o.slots}</td>
@@ -255,9 +256,11 @@ function DraftReview({ tenantId, o, onDone, onError }: {
   }
   return (
     <div className="card" style={{ marginTop: 12 }}>
-      <h3>Revisar antes de publicar</h3>
+      <h3>Revisar antes de publicar{" "}
+        {o.gap_kind && <span className={`tag ${GAP_KIND[o.gap_kind].tag}`}>Lacuna {GAP_KIND[o.gap_kind].label.toLowerCase()}</span>}</h3>
       <p className="muted small" style={{ margin: "4px 0 10px" }}>Este rascunho veio da escala. Publicar é uma escolha
-        sua: confira o serviço e o valor. Se a falta se repete toda semana, o caminho é ter alguém na equipe.</p>
+        sua: confira o serviço e o valor. {o.gap_kind ? GAP_KIND[o.gap_kind].help : ""}
+        {o.gap_kind === "structural" ? " Se a falta se repete toda semana, o caminho é ter alguém na equipe." : ""}</p>
       <label className="field"><span className="lbl">Título</span>
         <input className="input" value={f.title} onChange={set("title")} minLength={3} maxLength={120} /></label>
       <div className="two">

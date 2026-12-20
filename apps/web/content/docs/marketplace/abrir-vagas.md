@@ -27,8 +27,10 @@ owner: time de Marketplace
 ## Vagas a partir das lacunas
 
 Na escala, **Levar lacunas ao marketplace** leva os dados das lacunas para o marketplace sem redigitar e cria
-**um rascunho de vaga por dia futuro com turnos sem cobertura**. É uma facilitação opcional: a escala e o marketplace
-são produtos separados.
+**um rascunho de vaga por dia futuro e por tipo de lacuna** (imprevista, pico ou estrutural). É uma facilitação
+opcional: a escala e o marketplace são produtos separados. A lacuna estrutural, que já nasce na escala planejada,
+vai ao marketplace por no máximo 3 semanas seguidas no mesmo dia da semana; depois disso o caminho é contratar, o
+módulo intermitente ou hora extra. Veja [os tipos de lacuna](/docs/rh/gerar-escala#lacunas).
 
 O rascunho **não é publicado** e ninguém é avisado. Em **Vagas**, abra cada um, confira o serviço, o valor da diária,
 o horário e as orientações do local, e escolha **Publicar vaga** ou **Descartar**. Só ao publicar os profissionais

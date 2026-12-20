@@ -18,6 +18,7 @@ from ..auth import current_claims
 from ..billing import entitlements, require_plan
 from ..db import user_tx
 from ..scheduling.engine import EmployeeInput, Rules
+from ..scheduling.gaps import STRUCTURAL_MAX_WEEKS, blocked_message, structural_streak
 from ..scheduling.planner import PlanParams, RoleInput, dbwd, plan
 from .marketplace import OpportunityIn, create_opportunity, service_title
 from .scheduling import month_bounds
@@ -263,9 +264,9 @@ async def apply_plan(tenant_id: UUID, plan_id: UUID, body: ApplyIn, claims: dict
         version_of = {d["team_id"]: UUID(d["version_id"]) for d in drafts}
 
         # 2) Lacunas: remanejamento interno ou vaga no marketplace.
-        transfers, opportunities, skipped = [], [], 0
+        transfers, opportunities, blocked, skipped = [], [], [], 0
         branch = p["branch_id"]
-        for v in body.vacancies:
+        for v in sorted(body.vacancies, key=lambda x: x.date):   # em ordem: o corte conta os rascunhos anteriores
             key = str(v.team_id)
             if key not in roles:
                 raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Equipe fora deste planejamento")
@@ -303,11 +304,17 @@ async def apply_plan(tenant_id: UUID, plan_id: UUID, body: ApplyIn, claims: dict
                                     f"Defina a área e a diária da equipe {roles[key]['name']} (Regras da equipe)")
             if v.date < date.today():
                 raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Não é possível abrir vaga em data passada")
+            # Lacuna do planejamento já nasce na escala planejada: é estrutural e passa pelo corte das 3 semanas.
+            if await structural_streak(conn, tenant_id, v.team_id, v.date) > STRUCTURAL_MAX_WEEKS:
+                blocked.append({"team": roles[key]["name"], "date": v.date.isoformat(), "slots": v.slots,
+                                "message": blocked_message(v.date)})
+                continue
             oid = await create_opportunity(conn, tenant_id, OpportunityIn(
                 title=await service_title(conn, area, v.date), area_id=area, work_date=v.date,
                 start_time=shift_start, end_time=shift_end, slots=v.slots, daily_rate=rate, branch_id=branch,
                 team_id=v.team_id, description="Demanda pontual de atendimento neste dia."),
-                claims["sub"], "coverage_gap", version_of[key], draft=True)
+                claims["sub"], "coverage_gap", version_of[key], draft=True, gap_kind="structural")
             opportunities.append({"id": str(oid), "team": roles[key]["name"], "date": v.date.isoformat(), "slots": v.slots})
         await conn.execute("update scheduling.plans set status = 'applied', applied_at = now() where id = $1", plan_id)
-    return {"drafts": drafts, "transfers": transfers, "opportunities": opportunities, "left_open": skipped}
+    return {"drafts": drafts, "transfers": transfers, "opportunities": opportunities, "blocked": blocked,
+            "left_open": skipped}

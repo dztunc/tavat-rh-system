@@ -5,7 +5,7 @@ order: 6
 audience: RH, administradores e gerentes
 plan: Todos os planos
 status: disponivel
-updated: 2026-12-19
+updated: 2026-12-20
 owner: time de Escalas
 ---
 
@@ -48,9 +48,28 @@ Cada colaborador vê a escala em **Minha escala** e toca em **Estou ciente**. Vo
 ## Lacunas
 
 Dias abaixo do mínimo ficam com turnos sem cobertura. A empresa decide como resolver (trocar folgas, remanejar,
-contratar). Se quiser, pode levá-los ao marketplace: em **Levar lacunas ao marketplace**, a Tavat cria um rascunho
-de vaga por dia futuro com turnos sem cobertura, já com o número de pessoas que faltam. Nada é publicado até você
-revisar e publicar cada rascunho em **Vagas**. Veja [Abrir vagas e cobrir lacunas](/docs/marketplace/abrir-vagas).
+contratar). A grade mostra, embaixo da cobertura, o **tipo de cada lacuna**:
+
+| Tipo | O que é | Marketplace |
+|---|---|---|
+| **I** · Imprevista | Alguém que estava na escala publicada saiu depois: falta, atestado, afastamento registrado depois da publicação | Livre |
+| **P** · Pico | Dia de pico que você declarou (data comemorativa, evento, inventário) | Livre |
+| **E** · Estrutural | Já nasce na escala planejada: a equipe não tem gente para o mínimo daquele dia | No máximo 3 semanas seguidas no mesmo dia da semana |
+
+Para declarar um pico, clique em **Dias de pico** na escala, escolha o dia, quantas pessoas a mais e o motivo.
+O mínimo daquele dia sobe; gere a escala de novo para o motor distribuir as folgas levando o pico em conta. Pico
+repetido no mesmo dia da semana por 4 semanas seguidas deixa de ser pico e passa a contar como estrutural.
+
+Se quiser, leve as lacunas ao marketplace: em **Levar lacunas ao marketplace**, a Tavat cria um rascunho de vaga
+por dia futuro e por tipo de lacuna, já com o número de pessoas que faltam. Nada é publicado até você revisar e
+publicar cada rascunho em **Vagas**. Veja [Abrir vagas e cobrir lacunas](/docs/marketplace/abrir-vagas).
+
+:::nota Por que o limite na lacuna estrutural
+Falta de gente que se repete toda semana é necessidade permanente da loja. Cobri-la sempre com diárias avulsas é o
+uso que a Justiça do Trabalho mais facilmente reconhece como vínculo, e o risco cai sobre a empresa. Por isso a
+ponte leva a lacuna estrutural ao marketplace por no máximo **3 semanas seguidas** no mesmo dia da semana, tempo
+para contratar. A partir da 4ª semana, as saídas são contratar, o módulo intermitente ou hora extra.
+:::
 
 :::planejado Notificações
 A equipe ainda não recebe aviso por WhatsApp ou push quando a escala é publicada: ela vê ao abrir o app.
@@ -92,7 +111,13 @@ A resposta traz `schedule_id`, `version_id`, `version_no` e um `summary` com a c
 folgas de fim de semana de cada pessoa. Em vez de `month`, dá para mandar `start` e `end` (até 62 dias).
 
 :::api escalas GET /tenants/{tenant_id}/versions/{version_id}
-Grade da versão, com os conflitos recalculados.
+Grade da versão, com os conflitos recalculados. Cada dia com falta traz `gap` com `unforeseen`, `peak` e
+`structural` (quantas pessoas faltam de cada tipo); dia de pico traz `peak` com `extra` e `reason`.
+:::
+
+:::api escalas PUT /tenants/{tenant_id}/teams/{team_id}/peaks
+Declara (ou altera) um dia de pico: `peak_date`, `extra_staff` e `reason`. `GET .../peaks?start=&end=` lista e
+`DELETE .../peaks/{data}` remove.
 :::
 
 :::api escalas POST /tenants/{tenant_id}/versions/{version_id}/publish

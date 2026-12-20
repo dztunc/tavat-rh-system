@@ -59,6 +59,20 @@ A mudança de plano fica pendente até o pagamento confirmar, conforme DEC-FIN-B
 - Evento sem assinatura ou fatura correspondente fica `pending` e é reprocessado depois, não "ignorado".
 - Na Fase 2, o processamento vai para o worker, com recuperação pelo banco.
 
+Feito (Fase 2, etapa 2): o endpoint grava, enfileira `process_billing_webhook` e responde `recebido` (ou `repetido`).
+Quem aplica é o worker, pela fila de `app/durable.py` (migração `20261220192626_webhook_inbox_assincrono`:
+`next_attempt_at`, `locked_until`, `dead_at`).
+
+| Situação | O que acontece |
+|---|---|
+| Caminho normal | O worker reserva o evento pelo id e aplica a máquina de estados |
+| Redis fora ou job perdido | O cron `reprocess_billing_webhooks` (a cada minuto) pega eventos com mais de 30 s |
+| Evento antes da assinatura local | Nova tentativa com backoff (30 s, 1 min, 2 min... até 1 h); a contratação puxa os que esperam |
+| Reentrega do Asaas de evento pendente | Volta para a frente da fila |
+| Reentrega de evento processado ou desistido | `repetido`, sem efeito |
+| 30 tentativas ou 14 dias | Dead-letter (`dead_at`, com o motivo em `error`) e `log.error`: conciliação manual |
+| Job duplicado | Um worker aplica; o outro sai sem efeito |
+
 ## Carência (ADR-011)
 
 Ao entrar em `past_due`, a assinatura recebe `grace_until`. O SQL (`entitlements`) e o Python (tela e avisos) só leem

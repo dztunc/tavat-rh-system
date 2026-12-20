@@ -447,10 +447,17 @@ async def daily_cleanup(ctx: dict) -> dict:
         await conn.close()
 
 
+async def process_billing_webhook(ctx: dict, event_id: str) -> str:
+    """Caminho rápido do webhook de cobrança (ADR-008): o endpoint gravou o evento e enfileirou."""
+    from .routers.billing import run_event
+    return await run_event(event_id)
+
+
 async def reprocess_billing_webhooks(ctx: dict) -> dict:
-    """Eventos do Asaas que ainda não puderam ser aplicados (ex.: chegaram antes da assinatura ser gravada)."""
-    from .routers.billing import reprocess_pending
-    return await reprocess_pending()
+    """Recuperação: eventos que o Redis não entregou, worker que caiu no meio e tentativas agendadas (ex.: evento que
+    chegou antes da assinatura ser gravada)."""
+    from .routers.billing import recover_events
+    return await recover_events()
 
 
 async def startup(ctx: dict) -> None:
@@ -469,10 +476,10 @@ class WorkerSettings:
     on_startup = startup
     on_shutdown = shutdown
     functions = [ping, clickup_create_task, send_notification, recover_notifications, daily_billing_notices, daily_verification,
-                 send_push, engagement_reminders, daily_cleanup, opportunity_wave2, reprocess_billing_webhooks,
-                 marketplace_sweep]
+                 send_push, engagement_reminders, daily_cleanup, opportunity_wave2, process_billing_webhook,
+                 reprocess_billing_webhooks, marketplace_sweep]
     cron_jobs = [cron(daily_billing_notices, hour={12}, minute={0}, run_at_startup=False),   # 12h UTC = 9h em Brasília
-                 cron(reprocess_billing_webhooks, minute=set(range(0, 60, 2)), run_at_startup=True),
+                 cron(reprocess_billing_webhooks, minute=set(range(60)), run_at_startup=True),
                  cron(recover_notifications, minute=set(range(60)), run_at_startup=True),
                  cron(daily_verification, hour={6}, minute={0}, run_at_startup=False),
                  cron(daily_cleanup, hour={6}, minute={30}, run_at_startup=False),

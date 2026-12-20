@@ -11,7 +11,7 @@ from app.financial.errors import GatewayUnavailable
 from app.config import Settings, get_settings
 from app.routers import billing
 
-from ..conftest import TENANT_B, USERS
+from ..conftest import TENANT_B, USERS, post_webhook
 from ..test_phase1 import promoted
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -183,9 +183,10 @@ async def test_contratacao_simultanea_espera(client, h):
 
 
 # ------------------------------------------------------------ R4 e R5: webhook
-async def webhook(client, event_id: str, event: str, payment: dict):
-    return await client.post("/billing/webhook/asaas", json={"id": event_id, "event": event, "payment": payment},
-                             headers={"asaas-access-token": "token-f05"})
+async def webhook(client, event_id: str, event: str, payment: dict) -> str:
+    """Webhook + job do worker (Fase 2: o endpoint só grava e enfileira). Devolve o resultado do processamento."""
+    _, result = await post_webhook(client, {"id": event_id, "event": event, "payment": payment}, "token-f05")
+    return result
 
 
 async def test_webhook_nao_volta_status_e_aceita_estorno(client, h):
@@ -196,22 +197,21 @@ async def test_webhook_nao_volta_status_e_aceita_estorno(client, h):
             assert (await contract(client, h)).status_code == 200
             pay = {"id": f"pay_f05_{time.time_ns()}", "subscription": await psid_b(), "value": 250,
                    "dueDate": "2026-12-25", "billingType": "PIX", "status": "RECEIVED", "paymentDate": "2026-12-24"}
-            assert (await webhook(client, "f05_1", "PAYMENT_RECEIVED", pay)).json()["result"] == "paid"
+            assert (await webhook(client, "f05_1", "PAYMENT_RECEIVED", pay)) == "paid"
             # Evento atrasado de criação (PENDING) depois do pagamento: não volta. Sem gateway para confirmar, fica pago.
-            r = await webhook(client, "f05_2", "PAYMENT_CREATED", pay | {"status": "PENDING"})
-            assert r.json()["result"] == "paid"
+            assert await webhook(client, "f05_2", "PAYMENT_CREATED", pay | {"status": "PENDING"}) == "paid"
             # Vencido depois de pago também não volta e não põe a assinatura em atraso.
-            assert (await webhook(client, "f05_3", "PAYMENT_OVERDUE", pay | {"status": "OVERDUE"})).json()["result"] == "paid"
+            assert (await webhook(client, "f05_3", "PAYMENT_OVERDUE", pay | {"status": "OVERDUE"})) == "paid"
             ov = (await client.get(f"/tenants/{TENANT_B}/billing", headers=h("rh_b"))).json()
             assert ov["subscription"]["status"] == "active"
             async with db.system_tx() as conn:
                 note = await conn.fetchval("select error from billing.webhook_events where id = 'f05_2'")
                 assert "não aplicada" in note                              # o evento original fica guardado
             # Estorno é transição legítima.
-            assert (await webhook(client, "f05_4", "PAYMENT_REFUNDED", pay | {"status": "REFUNDED"})).json()["result"] == "refunded"
+            assert (await webhook(client, "f05_4", "PAYMENT_REFUNDED", pay | {"status": "REFUNDED"})) == "refunded"
             # 100 reentregas do mesmo evento: um efeito só.
             for _ in range(100):
-                assert (await webhook(client, "f05_4", "PAYMENT_REFUNDED", pay | {"status": "REFUNDED"})).json()["result"] == "repetido"
+                assert (await webhook(client, "f05_4", "PAYMENT_REFUNDED", pay | {"status": "REFUNDED"})) == "repetido"
     finally:
         s.asaas_webhook_token = ""
 
@@ -224,14 +224,13 @@ async def test_transicao_duvidosa_confirmada_no_gateway(client, h, monkeypatch):
             assert (await contract(client, h)).status_code == 200
             pay = {"id": f"pay_f05_{time.time_ns()}", "subscription": await psid_b(), "value": 250,
                    "dueDate": "2026-12-25", "billingType": "BOLETO", "status": "RECEIVED_IN_CASH", "paymentDate": "2026-12-24"}
-            assert (await webhook(client, "f05_5", "PAYMENT_RECEIVED_IN_CASH", pay)).json()["result"] == "paid"
+            assert (await webhook(client, "f05_5", "PAYMENT_RECEIVED_IN_CASH", pay)) == "paid"
 
             async def remote(pid):
                 return "pending"                                           # o recebimento em dinheiro foi desfeito
             # O evento veio pelo webhook do Asaas: quem confirma é o gateway de origem do evento (router.for_record).
             monkeypatch.setattr(registry.get("asaas"), "get_payment_status", remote)
-            r = await webhook(client, "f05_6", "PAYMENT_RECEIVED_IN_CASH_UNDONE", pay | {"status": "PENDING"})
-            assert r.json()["result"] == "pending"
+            assert await webhook(client, "f05_6", "PAYMENT_RECEIVED_IN_CASH_UNDONE", pay | {"status": "PENDING"}) == "pending"
     finally:
         s.asaas_webhook_token = ""
 
@@ -243,9 +242,9 @@ async def test_webhook_antes_da_assinatura_fica_pendente_e_reprocessa(client, h)
         async with sandbox_b():
             pay = {"id": f"pay_f05_{time.time_ns()}", "subscription": "sub_f05_ainda_nao_gravada", "value": 250,
                    "dueDate": "2026-12-25", "billingType": "PIX", "status": "PENDING"}
-            assert (await webhook(client, "f05_7", "PAYMENT_CREATED", pay)).json()["result"] == billing.WAITING
+            assert (await webhook(client, "f05_7", "PAYMENT_CREATED", pay)) == billing.WAITING
             # Reentrega de evento ainda pendente tenta de novo (não responde "repetido").
-            assert (await webhook(client, "f05_7", "PAYMENT_CREATED", pay)).json()["result"] == billing.WAITING
+            assert (await webhook(client, "f05_7", "PAYMENT_CREATED", pay)) == billing.WAITING
             async with db.system_tx() as conn:
                 await conn.execute("""update billing.subscriptions set provider_subscription_id = 'sub_f05_ainda_nao_gravada'
                                       where tenant_id = $1::uuid and status <> 'cancelled'""", TENANT_B)
@@ -270,7 +269,7 @@ async def test_carencia_gravada_na_entrada_em_atraso(client, h):
                                       where tenant_id = $1::uuid and status <> 'cancelled'""", TENANT_B)
             pay = {"id": f"pay_f05_{time.time_ns()}", "subscription": await psid_b(), "value": 250,
                    "dueDate": "2026-12-25", "billingType": "PIX", "status": "OVERDUE"}
-            assert (await webhook(client, "f05_8", "PAYMENT_OVERDUE", pay)).json()["result"] == "overdue"
+            assert (await webhook(client, "f05_8", "PAYMENT_OVERDUE", pay)) == "overdue"
             async with db.system_tx() as conn:
                 days = await conn.fetchval("""select extract(epoch from grace_until - now()) / 86400 from billing.subscriptions
                                               where tenant_id = $1::uuid and status <> 'cancelled'""", TENANT_B)
@@ -287,7 +286,7 @@ async def test_carencia_gravada_na_entrada_em_atraso(client, h):
             ov = (await client.get(f"/tenants/{TENANT_B}/billing", headers=h("rh_b"))).json()
             assert ov["entitlements"]["expired"] is True and ov["grace_days_left"] == 0
             # Pagou: sai do atraso e a data some.
-            assert (await webhook(client, "f05_9", "PAYMENT_RECEIVED", pay | {"status": "RECEIVED"})).json()["result"] == "paid"
+            assert (await webhook(client, "f05_9", "PAYMENT_RECEIVED", pay | {"status": "RECEIVED"})) == "paid"
             async with db.system_tx() as conn:
                 assert await conn.fetchval("""select grace_until from billing.subscriptions where tenant_id = $1::uuid
                                               and status <> 'cancelled'""", TENANT_B) is None

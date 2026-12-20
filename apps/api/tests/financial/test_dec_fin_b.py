@@ -45,7 +45,7 @@ async def test_demonstracao_continua_ate_pagar(client, h, token):
         assert ov["entitlements"]["expired"] is False
         pay = {"id": f"pay_f05_{time.time_ns()}", "subscription": await psid_b(), "value": 250,
                "dueDate": "2026-12-25", "billingType": "PIX", "status": "RECEIVED", "paymentDate": "2026-12-24"}
-        assert (await webhook(client, "f05_b1", "PAYMENT_RECEIVED", pay)).json()["result"] == "paid"
+        assert (await webhook(client, "f05_b1", "PAYMENT_RECEIVED", pay)) == "paid"
         sub = await sub_b()
         assert (sub["status"], sub["plan_id"], sub["seats"], float(sub["monthly_value"])) == ("active", "starter", 50, 250.0)
         assert sub["pending_plan_id"] is None and sub["trial_ends_at"] is None and sub["ends_at"] is None
@@ -58,7 +58,7 @@ async def test_upgrade_so_vale_com_a_fatura_do_valor_novo(client, h, token):
         await subscribe(client, h, "starter", 10)                          # R$ 199 (mínimo)
         old = {"id": f"pay_f05_{time.time_ns()}", "subscription": await psid_b(), "value": 199,
                "dueDate": "2026-12-25", "billingType": "PIX", "status": "RECEIVED", "paymentDate": "2026-12-24"}
-        assert (await webhook(client, "f05_b2", "PAYMENT_RECEIVED", old)).json()["result"] == "paid"
+        assert (await webhook(client, "f05_b2", "PAYMENT_RECEIVED", old)) == "paid"
         assert (await sub_b())["plan_id"] == "starter"
 
         new_value = (await subscribe(client, h, "business", 300))["monthly_value"]   # 300 × 4,50 = 1.350
@@ -70,13 +70,13 @@ async def test_upgrade_so_vale_com_a_fatura_do_valor_novo(client, h, token):
 
         # Uma fatura antiga (valor do plano velho) paga depois não aplica o upgrade.
         late = old | {"id": old["id"] + "_late", "dueDate": "2027-01-25", "paymentDate": "2027-01-20"}
-        assert (await webhook(client, "f05_b3", "PAYMENT_RECEIVED", late)).json()["result"] == "paid"
+        assert (await webhook(client, "f05_b3", "PAYMENT_RECEIVED", late)) == "paid"
         sub = await sub_b()
         assert sub["plan_id"] == "starter" and sub["pending_plan_id"] == "business"
 
         # A fatura com o valor novo paga: aí sim.
         cur = old | {"id": old["id"] + "_new", "value": 1350, "dueDate": "2027-02-25", "paymentDate": "2027-02-20"}
-        assert (await webhook(client, "f05_b4", "PAYMENT_RECEIVED", cur)).json()["result"] == "paid"
+        assert (await webhook(client, "f05_b4", "PAYMENT_RECEIVED", cur)) == "paid"
         sub = await sub_b()
         assert (sub["plan_id"], sub["seats"], float(sub["monthly_value"])) == ("business", 300, 1350.0)
         assert sub["pending_plan_id"] is None
@@ -95,10 +95,10 @@ async def test_quem_nunca_teve_plano_fica_sem_acesso_ate_pagar(client, h, token)
             # Fatura vencida de quem ainda não pagou nada: continua aguardando, não vira "em atraso".
             pay = {"id": f"pay_f05_{time.time_ns()}", "subscription": await psid_b(), "value": 250,
                    "dueDate": "2026-12-25", "billingType": "PIX", "status": "OVERDUE"}
-            assert (await webhook(client, "f05_b5", "PAYMENT_OVERDUE", pay)).json()["result"] == "overdue"
+            assert (await webhook(client, "f05_b5", "PAYMENT_OVERDUE", pay)) == "overdue"
             assert (await sub_b())["status"] == "pending"
-            r = await webhook(client, "f05_b6", "PAYMENT_RECEIVED", pay | {"status": "RECEIVED", "paymentDate": "2026-12-27"})
-            assert r.json()["result"] == "paid"
+            assert await webhook(client, "f05_b6", "PAYMENT_RECEIVED",
+                                 pay | {"status": "RECEIVED", "paymentDate": "2026-12-27"}) == "paid"
             ov = (await client.get(f"/tenants/{TENANT_B}/billing", headers=h("rh_b"))).json()
             assert ov["subscription"]["status"] == "active" and ov["entitlements"]["expired"] is False
         finally:

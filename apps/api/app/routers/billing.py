@@ -3,9 +3,10 @@
 Regras da Fase 0.5 do financeiro (docs/financial):
 - Operação no gateway (ADR-007): grava a intenção (transação A), chama o Asaas fora de qualquer transação e grava
   o resultado (transação B). Sem resposta conclusiva = "unknown": antes de repetir, concilia pelo externalReference.
-- Webhook (ADR-008, ADR-010): grava o evento e processa com transições permitidas. Transição duvidosa consulta o
-  estado atual no Asaas; sem confirmação, o estado não muda. Evento sem assinatura correspondente fica pendente e
-  o worker tenta de novo (reprocess_billing_webhooks).
+- Webhook (ADR-008, ADR-010): grava o evento, enfileira e responde. O worker processa pela fila recuperável
+  (app/durable.py, Fase 2) com transições permitidas. Transição duvidosa consulta o estado atual no gateway; sem
+  confirmação, o estado não muda. Evento sem assinatura correspondente tenta de novo com backoff e, no limite,
+  vai para o dead-letter com alerta.
 - Carência (ADR-011): ao entrar em atraso, a assinatura recebe grace_until; banco e API só leem essa data.
 
 Fase 1: nada aqui conhece o Asaas. As chamadas passam pelos contratos de `financial.ports`, e o gateway vem do
@@ -14,7 +15,7 @@ roteador: o configurado para operações novas, o de origem (coluna provider) pa
 
 import logging
 import secrets
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -22,11 +23,12 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
-from .. import signups, staff
+from .. import durable, signups, staff
 from ..auth import current_claims
 from ..billing import entitlements
 from ..config import get_settings
 from ..db import system_tx, user_tx
+from ..queue import enqueue
 from ..financial.adapters.gateways import registry
 from ..financial.adapters.gateways import router as gateways
 from ..financial.errors import GatewayError, GatewayUnavailable
@@ -337,7 +339,8 @@ async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, ne
                    values ($1, $2, $3, $4, $5, $6, $7, 'pending', $8)""",
                 tenant_id, sid, gw.name, f"sim_pay_{secrets.token_hex(6)}", desc, value, first_due, info.billing_type)
         waiting = await conn.fetch(
-            "select id from billing.webhook_events where processed_at is null and payload ->> 'subscription' = $1", psid)
+            """update billing.webhook_events set next_attempt_at = now()
+               where processed_at is null and dead_at is null and payload ->> 'subscription' = $1 returning id""", psid)
 
     # Configuração fiscal: operação própria. Se falhar, a assinatura continua e a falha fica registrada para refazer.
     if gw.fiscal_enabled():
@@ -347,7 +350,7 @@ async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, ne
         except (GatewayError, HTTPException) as exc:
             log.warning("configuração fiscal da assinatura %s falhou: %s", sid, getattr(exc, "detail", exc))
     for w in waiting:                                  # webhooks que chegaram antes da gravação local
-        await process_event(w["id"])
+        await run_event(w["id"])
     return {"monthly_value": value, "first_due_date": first_due.isoformat(), "provider": gw.name}
 
 
@@ -389,16 +392,26 @@ async def update_info(tenant_id: UUID, body: BillingInfo, claims: dict = Depends
 
 # ---------------------------------------------------------------- webhook do Asaas (inbox + máquina de estados)
 WAITING = "aguardando"
+RECEIVED = "recebido"
+
+# Fila de eventos (ADR-008/009). 30 tentativas com backoff até 1 h (~1 dia); o Asaas guarda os eventos por 14 dias.
+WEBHOOKS = durable.Queue(
+    name="billing.webhook_events", table="billing.webhook_events", created_col="received_at",
+    pending="processed_at is null and dead_at is null", dead_set="dead_at = now()",
+    max_attempts=30, base_backoff_s=30, max_backoff_s=3600, min_age_s=30, max_age=timedelta(days=14))
 
 
 async def record_event(event_id: str, event: str, payment: dict, provider: str = "asaas") -> bool:
-    """Grava o evento. Devolve False se ele já tinha sido processado (reentrega do mesmo id)."""
+    """Grava o evento. True se ele está a processar (novo, ou reentrega de um ainda pendente, que volta para a frente
+    da fila); False se já foi processado ou desistido (reentrega sem efeito)."""
     async with system_tx() as conn:
         if await conn.fetchval(
                 """insert into billing.webhook_events (id, provider, event, payload) values ($1, $2, $3, $4)
                    on conflict (id) do nothing returning true""", event_id, provider, event, payment):
             return True
-        return await conn.fetchval("select processed_at is null from billing.webhook_events where id = $1", event_id)
+        return bool(await conn.fetchval(
+            """update billing.webhook_events set next_attempt_at = least(next_attempt_at, now())
+               where id = $1 and processed_at is null and dead_at is null returning true""", event_id))
 
 
 async def _resolve(conn, payment: dict):
@@ -451,11 +464,7 @@ async def process_event(event_id: str) -> str:
         where = await _resolve(conn, payment)
         current = await conn.fetchval("select status from billing.invoices where provider_payment_id = $1", payment["id"])
         if where is None or where == WAITING:
-            await conn.execute(
-                """update billing.webhook_events set attempts = attempts + 1, last_attempt_at = now(), error = $2
-                   where id = $1""", event_id,
-                "assinatura em criação: tentar de novo" if where == WAITING else "assinatura não encontrada: tentar de novo")
-            return WAITING
+            return WAITING                              # quem chamou agenda a próxima tentativa (run_event)
 
     # Transição duvidosa: consulta o estado atual no gateway, fora de transação (ADR-010).
     verified = None
@@ -503,8 +512,8 @@ async def process_event(event_id: str) -> str:
         if sub_id and new != cur:
             await _subscription_effect(conn, sub_id, new, float(payment.get("value") or 0))
         await conn.execute(
-            """update billing.webhook_events set processed_at = now(), attempts = attempts + 1, last_attempt_at = now(),
-                 error = $2 where id = $1""", event_id, note)
+            """update billing.webhook_events set processed_at = now(), locked_until = null, error = $2
+               where id = $1""", event_id, note)
     return new
 
 
@@ -546,11 +555,56 @@ async def _subscription_effect(conn, sub_id: UUID, invoice_status: str, amount: 
                where id = $1 and status in ('active', 'past_due')""", sub_id, get_settings().billing_grace_days)
 
 
+async def _run_claimed(row: dict) -> str:
+    """Processa um evento já reservado (lease). Falha ou espera: próxima tentativa com backoff ou dead-letter."""
+    if durable.expired(WEBHOOKS, row, datetime.now(timezone.utc)):
+        async with system_tx() as conn:
+            await durable.dead(conn, WEBHOOKS, row["id"], "expirado: não foi aplicado em 14 dias")
+        return "expirado"
+    try:
+        result = await process_event(row["id"])
+    except Exception as exc:                           # noqa: BLE001 - o evento fica gravado e volta para a fila
+        log.exception("falha ao processar o evento %s", row["id"])
+        async with system_tx() as conn:
+            await durable.fail(conn, WEBHOOKS, row, f"{exc.__class__.__name__}: {str(exc)[:300]}")
+        return "falhou"
+    if result == WAITING:
+        async with system_tx() as conn:
+            await durable.fail(conn, WEBHOOKS, row, "assinatura local não encontrada (em criação?): tentar de novo")
+    return result
+
+
+async def run_event(event_id: str) -> str:
+    """Worker (caminho rápido): processa um evento pelo id. Sem efeito se já foi feito ou outro worker está nele."""
+    async with system_tx() as conn:
+        row = await durable.claim_one(conn, WEBHOOKS, event_id)
+        if row is None:
+            st = await conn.fetchrow("select processed_at, dead_at from billing.webhook_events where id = $1", event_id)
+    if row is not None:
+        return await _run_claimed(row)
+    if st is None:
+        return "inexistente"
+    if st["processed_at"] is not None:
+        return "repetido"
+    return "desistido" if st["dead_at"] is not None else "agendado"
+
+
+async def recover_events(limit: int = 50) -> dict:
+    """Cron: processa o que ficou para trás (Redis fora, worker que caiu, tentativas agendadas)."""
+    async with system_tx() as conn:
+        rows = await durable.claim_due(conn, WEBHOOKS, limit)
+    out: dict[str, int] = {}
+    for row in rows:
+        r = await _run_claimed(row)
+        out[r] = out.get(r, 0) + 1
+    return out
+
+
 async def apply_payment_event(event_id: str, event: str, payment: dict, provider: str = "asaas") -> str:
-    """Grava e processa um evento de cobrança. Reentrega de evento já processado = "repetido"."""
+    """Grava e processa na hora (simulação local). Reentrega de evento já processado = "repetido"."""
     if not await record_event(event_id, event, payment, provider):
         return "repetido"
-    return await process_event(event_id)
+    return await run_event(event_id)
 
 
 @router.post("/billing/webhook/asaas", include_in_schema=False)
@@ -563,36 +617,11 @@ async def asaas_webhook(request: Request) -> dict:
     ev = gw.parse_webhook(body)
     if ev is None:
         return {"ok": True, "ignored": body.get("event")}
-    event_id = ev.event_id
-    if not await record_event(event_id, ev.event, ev.payment, gw.name):
+    # ADR-008: grava e responde já. O efeito é do worker; se o Redis falhar, o cron de recuperação pega pelo banco.
+    if not await record_event(ev.event_id, ev.event, ev.payment, gw.name):
         return {"ok": True, "result": "repetido"}
-    try:
-        result = await process_event(event_id)
-    except Exception:                                  # noqa: BLE001 - gravado: o worker reprocessa, o Asaas não precisa reenviar
-        log.exception("falha ao processar o evento %s; fica pendente para o worker", event_id)
-        result = WAITING
-    return {"ok": True, "result": result}
-
-
-async def reprocess_pending(limit: int = 100) -> dict:
-    """Worker: tenta de novo os eventos pendentes dos últimos 14 dias (o Asaas guarda os eventos por 14 dias)."""
-    async with system_tx() as conn:
-        ids = [r["id"] for r in await conn.fetch(
-            """select id from billing.webhook_events where processed_at is null and attempts < 30
-                 and received_at > now() - interval '14 days'
-                 and (last_attempt_at is null or last_attempt_at < now() - interval '1 minute')
-               order by received_at limit $1""", limit)]
-    out = {"processed": 0, "waiting": 0, "failed": 0}
-    for i in ids:
-        try:
-            out["waiting" if await process_event(i) == WAITING else "processed"] += 1
-        except Exception:                              # noqa: BLE001
-            log.exception("reprocessamento do evento %s falhou", i)
-            out["failed"] += 1
-            async with system_tx() as conn:
-                await conn.execute("""update billing.webhook_events set attempts = attempts + 1, last_attempt_at = now()
-                                      where id = $1""", i)
-    return out
+    await enqueue("process_billing_webhook", ev.event_id)
+    return {"ok": True, "result": RECEIVED}
 
 
 @dev_router.post("/tenants/{tenant_id}/billing/simulate/{invoice_id}", include_in_schema=False)

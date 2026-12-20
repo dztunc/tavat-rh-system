@@ -13,7 +13,7 @@ import pytest
 from app import db
 from app.config import get_settings
 
-from .conftest import PASSWORD, TENANT_A, TENANT_B, TEAM_A1, USERS, auth
+from .conftest import PASSWORD, TENANT_A, TENANT_B, TEAM_A1, USERS, auth, post_webhook
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -221,26 +221,26 @@ async def test_assinatura_e_webhook(client, h):
             body = {"id": "evt_" + payment["id"], "event": "PAYMENT_OVERDUE", "payment": payment}
             assert (await client.post("/billing/webhook/asaas", json=body,
                                       headers={"asaas-access-token": "errado"})).status_code == 401
-            r = await client.post("/billing/webhook/asaas", json=body, headers={"asaas-access-token": "token-de-teste"})
-            assert r.json()["result"] == "overdue", r.text
-            r = await client.post("/billing/webhook/asaas", json=body, headers={"asaas-access-token": "token-de-teste"})
-            assert r.json()["result"] == "repetido"
+            r, res = await post_webhook(client, body, "token-de-teste")
+            assert r.json()["result"] == "recebido" and res == "overdue", r.text     # ADR-008: grava e responde
+            r, res = await post_webhook(client, body, "token-de-teste")
+            assert res == "repetido"
             # Fatura de contratação vencida não tira a demonstração vigente.
             ov = (await client.get(f"/tenants/{TENANT_B}/billing", headers=h("rh_b"))).json()
             assert ov["subscription"]["status"] == "trial" and ov["subscription"]["pending_change"] is not None
             # Pagou a contratação: o plano passa a valer.
-            r = await client.post("/billing/webhook/asaas", headers={"asaas-access-token": "token-de-teste"}, json={
+            r, res = await post_webhook(client, {
                 "id": "evt1_" + payment["id"], "event": "PAYMENT_RECEIVED",
-                "payment": payment | {"status": "RECEIVED", "paymentDate": "2026-12-26"}})
-            assert r.json()["result"] == "paid", r.text
+                "payment": payment | {"status": "RECEIVED", "paymentDate": "2026-12-26"}}, "token-de-teste")
+            assert res == "paid", r.text
             ov = (await client.get(f"/tenants/{TENANT_B}/billing", headers=h("rh_b"))).json()
             assert ov["subscription"]["status"] == "active" and ov["subscription"]["pending_change"] is None
             assert ov["subscription"]["plan_id"] == "starter" and ov["subscription"]["seats"] == 50
             # Mensalidade seguinte vence: agora sim, em atraso com carência.
             payment = payment | {"id": payment["id"] + "_m2", "dueDate": "2027-01-25"}
             body = {"id": "evt_" + payment["id"], "event": "PAYMENT_OVERDUE", "payment": payment}
-            r = await client.post("/billing/webhook/asaas", json=body, headers={"asaas-access-token": "token-de-teste"})
-            assert r.json()["result"] == "overdue", r.text
+            r, res = await post_webhook(client, body, "token-de-teste")
+            assert res == "overdue", r.text
             ov = (await client.get(f"/tenants/{TENANT_B}/billing", headers=h("rh_b"))).json()
             assert ov["subscription"]["status"] == "past_due" and ov["grace_days_left"] == 7
             # Passou a data de carência gravada na entrada em atraso: o plano conta como vencido (bloqueia).
@@ -252,8 +252,8 @@ async def test_assinatura_e_webhook(client, h):
             # Pagou: volta a ficar em dia.
             paid = {"id": "evt2_" + payment["id"], "event": "PAYMENT_RECEIVED",
                     "payment": payment | {"status": "RECEIVED", "paymentDate": "2026-12-28"}}
-            r = await client.post("/billing/webhook/asaas", json=paid, headers={"asaas-access-token": "token-de-teste"})
-            assert r.json()["result"] == "paid"
+            r, res = await post_webhook(client, paid, "token-de-teste")
+            assert res == "paid"
             ov = (await client.get(f"/tenants/{TENANT_B}/billing", headers=h("rh_b"))).json()
             assert ov["subscription"]["status"] == "active" and ov["entitlements"]["expired"] is False
             # Simulação local (dev): marcar a fatura inicial como paga.

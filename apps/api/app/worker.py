@@ -393,6 +393,40 @@ async def engagement_reminders(ctx: dict) -> dict:
     return out
 
 
+async def marketplace_sweep(ctx: dict) -> dict:
+    """A cada 5 minutos: falta automática (60 min sem chegada), fim das reservas na hora limite e acionamentos sem
+    resposta. Cada mudança avisa quem precisa saber; acionamento sem resposta passa o posto para a próxima reserva."""
+    from . import inbox
+    from .db import system_tx
+    from .routers.marketplace import _fill_after_cancel, _reoffer, _tell_company
+    out: dict[str, int] = {}
+    reopened = []
+    async with system_tx() as conn:
+        for r in await conn.fetch("select * from marketplace.sweep()"):
+            out[r["kind"]] = out.get(r["kind"], 0) + 1
+            title = await conn.fetchval("select title from marketplace.opportunities where id = $1", r["opportunity_id"])
+            if r["kind"] == "no_show":
+                await inbox.add([r["professional_id"]], kind="engagement_no_show", tenant_id=r["tenant_id"], path="/",
+                                conn=conn, title=f"Falta registrada: {title}",
+                                body="Não houve chegada até 60 minutos depois do início. Por 30 dias, você não recebe "
+                                     "as ofertas exclusivas da primeira onda; as outras vagas continuam abertas para "
+                                     "você. Se houve engano, fale com o suporte.",
+                                data={"engagement_id": str(r["id"])})
+                await _tell_company(conn, r["id"], "engagement_no_show", "{who} não chegou: {title}",
+                                    "Sem chegada 60 minutos depois do início: registramos a falta.")
+            elif r["kind"] == "reserve_expired":
+                await inbox.add([r["professional_id"]], kind="reserve_expired", tenant_id=r["tenant_id"], path="/",
+                                conn=conn, title=f"Reserva encerrada: {title}",
+                                body="Ninguém precisou acionar a reserva. O valor da reserva é seu do mesmo jeito.",
+                                data={"reserve_id": str(r["id"])})
+            elif r["kind"] == "reserve_unanswered":
+                if await _fill_after_cancel(conn, r["opportunity_id"]) == "reopened":
+                    reopened.append(r["opportunity_id"])
+    for opp in reopened:
+        await _reoffer(opp)
+    return out
+
+
 async def opportunity_wave2(ctx: dict, opportunity_id: str) -> int:
     """Segunda onda do aceite imediato (2 minutos depois da publicação)."""
     from . import waves
@@ -435,13 +469,15 @@ class WorkerSettings:
     on_startup = startup
     on_shutdown = shutdown
     functions = [ping, clickup_create_task, send_notification, recover_notifications, daily_billing_notices, daily_verification,
-                 send_push, engagement_reminders, daily_cleanup, opportunity_wave2, reprocess_billing_webhooks]
+                 send_push, engagement_reminders, daily_cleanup, opportunity_wave2, reprocess_billing_webhooks,
+                 marketplace_sweep]
     cron_jobs = [cron(daily_billing_notices, hour={12}, minute={0}, run_at_startup=False),   # 12h UTC = 9h em Brasília
                  cron(reprocess_billing_webhooks, minute=set(range(0, 60, 2)), run_at_startup=True),
                  cron(recover_notifications, minute=set(range(60)), run_at_startup=True),
                  cron(daily_verification, hour={6}, minute={0}, run_at_startup=False),
                  cron(daily_cleanup, hour={6}, minute={30}, run_at_startup=False),
-                 cron(engagement_reminders, minute=set(range(0, 60, 10)), run_at_startup=False)]
+                 cron(engagement_reminders, minute=set(range(0, 60, 10)), run_at_startup=False),
+                 cron(marketplace_sweep, minute=set(range(0, 60, 5)), run_at_startup=True)]
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
     max_jobs = 10
     max_tries = 5

@@ -16,7 +16,20 @@ type Feed = { opportunity_id: string; company: string; title: string; descriptio
   exclusive_until: string | null; site_notes?: string | null };
 type Job = { engagement_id: string; status: string; company: string; title: string; work_date: string;
   start_time: string; end_time: string; city: string; agreed_rate: number; reviewed: boolean; undo_until: string | null;
-  cancelled_by: string | null };
+  cancelled_by: string | null; check_in_at?: string | null; check_out_at?: string | null; late?: boolean;
+  company_owes?: number; starts_at?: string; checkin_opens_at?: string; geo_checkin?: boolean;
+  free_cancel_until?: string };
+type ReserveOffer = { opportunity_id: string; company: string; title: string; area: string; work_date: string;
+  start_time: string; end_time: string; daily_rate: number; fee: number; city: string; distance_km: number | null;
+  reserves_left: number; release_until: string; activation_until: string };
+type Reserve = { reserve_id: string; opportunity_id: string; status: string; fee: number; fee_due: number; company: string;
+  title: string; work_date: string; start_time: string; end_time: string; city: string; release_until: string;
+  respond_until: string | null };
+const RES_ST: Record<string, [string, string]> = {
+  reserved: ["De reserva", "acc"], activation_pending: ["Acionada: responda", "warn"], activated: ["Virou trabalho", "ok"],
+  released: ["Liberada", ""], declined: ["Não atendida", ""], expired: ["Encerrada, valor seu", "ok"],
+};
+const dt = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 /** Segundos que faltam até `iso` (atualiza a cada segundo); null quando já passou. */
 function useLeft(iso: string | null) {
@@ -84,6 +97,7 @@ const JOB_ST: Record<string, [string, string]> = {
 export function ProfessionalApp({ name, start }: { name: string; start?: string }) {
   const prof = useApi<{ profile: ProProfileData | null }>("/me/professional");
   const jobs = useApi<Job[]>("/me/engagements");
+  const reserves = useApi<Reserve[]>("/me/reserves");
   const [tab, setTab] = useState<Tab>("feed");
   const [offer, setOffer] = useState<Feed | null>(null);
   const [job, setJob] = useState<string | null>(null);
@@ -154,9 +168,11 @@ export function ProfessionalApp({ name, start }: { name: string; start?: string 
           <div className="pa-body">
             <Alert>{err}</Alert>
             {tab === "feed" && <ProVerifyBanner onOpen={() => setVerify(true)} />}
-            {tab === "feed" && (active ? <FeedList onOpen={setOffer} /> : (
+            {tab === "feed" && <ReserveAlert list={reserves.data} onOpen={() => setTab("jobs")} />}
+            {tab === "feed" && (active ? <><FeedList onOpen={setOffer} /><ReserveFeed onDone={() => reserves.reload()} /></> : (
               <div className="pa-empty"><b>Você está pausado.</b><span>Toque em "Pausado" no topo para voltar a receber vagas.</span></div>
             ))}
+            {tab === "jobs" && <MyReserves list={reserves.data} onChange={() => { reserves.reload(); jobs.reload(); }} />}
             {tab === "jobs" && <JobList jobs={jobs.data} error={jobs.error} onOpen={setJob} />}
             {tab === "money" && <Money jobs={jobs.data ?? []} />}
             {tab === "me" && (
@@ -180,7 +196,8 @@ export function ProfessionalApp({ name, start }: { name: string; start?: string 
             <button key={k} type="button" className={tab === k && !openJob ? "on" : ""} aria-current={tab === k ? "page" : undefined}
               onClick={() => { setJob(null); setVerify(false); setTab(k); }}>
               <I n={ic} s={22} />{l}
-              {k === "jobs" && (jobs.data ?? []).some((j) => j.status === "confirmed") && <i className="pa-dot" />}
+              {k === "jobs" && ((jobs.data ?? []).some((j) => j.status === "confirmed")
+                || (reserves.data ?? []).some((r) => r.status === "activation_pending")) && <i className="pa-dot" />}
             </button>
           ))}
         </nav>
@@ -348,6 +365,7 @@ function JobList({ jobs, error, onOpen }: { jobs: Job[] | null; error: string; o
           : j.status === "cancelled" && j.cancelled_by ? (j.cancelled_by === "professional" ? "Você desistiu" : j.cancelled_by === "company" ? "Cancelado pela empresa" : "Cancelado")
           : JOB_ST[j.status]?.[0] ?? j.status}</span>
         {j.status === "completed" && !j.reviewed && <span className="tag warn">Avaliar</span>}
+        {!!j.company_owes && <span className="tag ok">Você recebe {brl(j.company_owes)}</span>}
       </div>
     </button>
   );
@@ -364,8 +382,32 @@ function JobDetail({ j, onBack, onChange }: { j: Job; onBack: () => void; onChan
   const [err, setErr] = useState("");
   const [rating, setRating] = useState(0);
   const [out, setOut] = useState(false);
+  const [code, setCode] = useState("");
+  const [askCode, setAskCode] = useState(!j.geo_checkin);
+  const [cancel, setCancel] = useState(false);
   const undoLeft = useLeft(j.undo_until);
-  const today = todayIso();
+  const opensLeft = useLeft(j.checkin_opens_at ?? null);
+  const lateCancel = !!j.free_cancel_until && Date.now() > Date.parse(j.free_cancel_until);
+  async function checkIn(body: { lat?: number; lng?: number; code?: string }) {
+    setBusy(true); setErr("");
+    try {
+      await api(`/me/engagements/${j.engagement_id}/check-in`, { method: "POST", body: JSON.stringify(body) });
+      onChange();
+    } catch (e) { setErr(errMsg(e)); setAskCode(true); } finally { setBusy(false); }
+  }
+  function arrive() {
+    if (askCode || !navigator.geolocation) return checkIn({ code });
+    setBusy(true); setErr("");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { setBusy(false); checkIn({ lat: pos.coords.latitude, lng: pos.coords.longitude }); },
+      () => { setBusy(false); setAskCode(true); setErr("Não conseguimos sua localização. Use o código que o gerente mostra."); },
+      { enableHighAccuracy: true, timeout: 15000 });
+  }
+  async function doCancel() {
+    setBusy(true); setErr("");
+    try { await api(`/me/engagements/${j.engagement_id}/cancel`, { method: "POST", body: "{}" }); onChange(); onBack(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  }
   async function undo() {
     setBusy(true); setErr("");
     try { await api(`/me/engagements/${j.engagement_id}/undo`, { method: "POST" }); onChange(); onBack(); }
@@ -382,7 +424,9 @@ function JobDetail({ j, onBack, onChange }: { j: Job; onBack: () => void; onChan
   const st = j.status;
   const steps: [boolean, boolean, string, string][] = [
     [true, false, "Vaga confirmada", undoLeft ? `Você pode desfazer por mais ${mmss(undoLeft)}` : "O trabalho está na sua agenda"],
-    [["checked_in", "completed"].includes(st), st === "confirmed", "Chegada", "Toque em Cheguei quando estiver no local"],
+    [["checked_in", "completed"].includes(st), st === "confirmed", "Chegada",
+      j.check_in_at ? `Registrada às ${new Date(j.check_in_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}${j.late ? " (com atraso)" : ""}`
+        : "No local: pela localização (até 200 m) ou pelo código do gerente. Abre 15 min antes."],
     [out || st === "completed", st === "checked_in" && !out, "Saída", "Registra o horário em que você saiu"],
     [st === "completed", st === "checked_in" && out, "Concluído pela empresa", "A empresa confirma o trabalho"],
     [j.reviewed, st === "completed" && !j.reviewed, "Avaliação", "Você avalia a empresa, e ela avalia você"],
@@ -413,12 +457,33 @@ function JobDetail({ j, onBack, onChange }: { j: Job; onBack: () => void; onChan
         <Alert>{err}</Alert>
         {st === "confirmed" && (
           <>
-            <button type="button" className="pa-go" disabled={busy || j.work_date > today} onClick={() => act("check_in")}>
-              {j.work_date > today ? `Cheguei (libera em ${dayLabel(j.work_date).toLowerCase()})` : busy ? "Registrando…" : "Cheguei"}
+            {askCode && !opensLeft && (
+              <label className="field"><span className="lbl">Código do gerente (4 dígitos)</span>
+                <input className="input" inputMode="numeric" maxLength={4} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} /></label>
+            )}
+            <button type="button" className="pa-go" disabled={busy || !!opensLeft || (askCode && code.length !== 4)} onClick={arrive}>
+              {opensLeft ? `Cheguei (abre ${j.checkin_opens_at ? dt(j.checkin_opens_at) : "15 min antes"})` : busy ? "Registrando…" : "Cheguei"}
             </button>
-            <p className="pa-note"><I n="info" s={14} />Faltar sem avisar fica no seu histórico. Se não puder ir, avise a empresa o quanto antes.</p>
+            {!opensLeft && j.geo_checkin && (
+              <button type="button" className="pa-later" onClick={() => setAskCode(!askCode)}>{askCode ? "Usar minha localização" : "Usar o código do gerente"}</button>)}
+            <p className="pa-note"><I n="info" s={14} />Sem chegada até 60 min depois do início, conta como falta: por 30 dias você não recebe as ofertas exclusivas da primeira onda.</p>
+            {!undoLeft && !cancel && <button type="button" className="pa-later" onClick={() => setCancel(true)}>Não vou poder ir</button>}
+            {!undoLeft && cancel && (
+              <section className="pa-box">
+                <h3 className="pa-h0">Cancelar este trabalho?</h3>
+                <p className="small">{lateCancel
+                  ? "Faltam menos de 24 h. Se cancelar agora, por 7 dias você não recebe as ofertas exclusivas da primeira onda. As outras vagas continuam abertas para você."
+                  : "Faltam mais de 24 h: cancelar agora não tem consequência."}</p>
+                <div className="row">
+                  <button type="button" className="pa-go dark" disabled={busy} onClick={doCancel}>Cancelar o trabalho</button>
+                  <button type="button" className="pa-later" onClick={() => setCancel(false)}>Voltar</button>
+                </div>
+              </section>
+            )}
           </>
         )}
+        {st === "cancelled" && !!j.company_owes && (
+          <div className="pa-banner info"><I n="info" /><span>A empresa cancelou com menos de 24 h ou dispensou você na chegada. Você recebe {brl(j.company_owes)}.</span></div>)}
         {st === "checked_in" && !out && <button type="button" className="pa-go dark" disabled={busy} onClick={() => act("check_out")}>{busy ? "Registrando…" : "Encerrar o dia"}</button>}
         {st === "checked_in" && out && <div className="pa-empty"><b>Saída registrada.</b><span>Agora é com a empresa: ela confirma o trabalho e libera a avaliação.</span></div>}
         {st === "completed" && !j.reviewed && (
@@ -469,6 +534,90 @@ function Money({ jobs }: { jobs: Job[] }) {
         </section>
       ))}
       {!done.length && <div className="pa-empty"><b>Sem ganhos ainda.</b><span>Os trabalhos concluídos aparecem aqui, por mês.</span></div>}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- reserva paga
+/** Aviso no topo das vagas quando uma reserva foi acionada. */
+function ReserveAlert({ list, onOpen }: { list: Reserve[] | null; onOpen: () => void }) {
+  const r = (list ?? []).find((x) => x.status === "activation_pending");
+  if (!r) return null;
+  return (
+    <button type="button" className="v-banner" onClick={onOpen}>
+      <b>Sua reserva foi acionada: {r.title}</b>
+      <span>{dayLabel(r.work_date)} às {hm(r.start_time)}. Responda até {r.respond_until ? dt(r.respond_until) : "logo"}.</span>
+    </button>
+  );
+}
+
+/** Vagas com reserva paga aberta: disponibilidade só no horário, paga mesmo sem acionamento. */
+function ReserveFeed({ onDone }: { onDone: () => void }) {
+  const feed = useApi<ReserveOffer[]>("/me/reserves/feed");
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  if (!feed.data?.length) return null;
+  async function take(id: string) {
+    setBusy(id); setErr("");
+    try { await api(`/opportunities/${id}/reserve`, { method: "POST" }); feed.reload(); onDone(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(""); }
+  }
+  return (
+    <>
+      <h3 className="pa-h">Reservas pagas</h3>
+      <p className="pa-note"><I n="info" s={14} />Você fica disponível só no horário da vaga e recebe o valor da reserva mesmo se não for acionado. Pode liberar sem custo até 12 h antes. Se for acionado e não puder, o único efeito é não receber a reserva.</p>
+      <Alert>{err}</Alert>
+      <div className="pa-list">
+        {feed.data.map((o) => (
+          <article key={o.opportunity_id} className="pa-card">
+            <div className="pa-card-top"><span className="pa-badge">{o.area.toUpperCase()}</span><span className="pa-badge acc">RESERVA</span><span className="pa-sp" />
+              {o.distance_km != null && <span className="pa-dist"><I n="pin" s={13} />{o.distance_km.toLocaleString("pt-BR")} km</span>}</div>
+            <div className="pa-card-mid">
+              <div><h3>{o.title}</h3><small>{o.company} · {o.city}</small></div>
+              <div className="pa-rate"><b>{brl(o.fee)}</b><small>pela reserva</small></div>
+            </div>
+            <div className="pa-when"><I n="clock" s={14} />{dayLabel(o.work_date)} · {hm(o.start_time)}–{hm(o.end_time)} · se acionado, diária de {brl(o.daily_rate)}</div>
+            <button type="button" className="pa-cta" disabled={!!busy} onClick={() => take(o.opportunity_id)}>{busy === o.opportunity_id ? "Reservando…" : "Ficar de reserva"}</button>
+          </article>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function MyReserves({ list, onChange }: { list: Reserve[] | null; onChange: () => void }) {
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  const open = (list ?? []).filter((r) => ["reserved", "activation_pending"].includes(r.status));
+  if (!open.length) return null;
+  async function call(path: string, body?: object) {
+    setBusy(path); setErr("");
+    try { await api(path, { method: "POST", body: JSON.stringify(body ?? {}) }); onChange(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(""); }
+  }
+  return (
+    <>
+      <h3 className="pa-h">Suas reservas</h3>
+      <Alert>{err}</Alert>
+      <div className="pa-jobs">
+        {open.map((r) => (
+          <div key={r.reserve_id} className="pa-job static">
+            <div className="pa-job-d"><b>{fmtDate(r.work_date, { day: "2-digit" })}</b><small>{weekday(r.work_date)}</small></div>
+            <div className="pa-job-b"><b>{r.title}</b><small>{r.company} · {hm(r.start_time)}–{hm(r.end_time)}</small>
+              {r.status === "activation_pending" ? (
+                <div className="row" style={{ marginTop: 6 }}>
+                  <button type="button" className="btn sm" disabled={!!busy} onClick={() => call(`/me/reserves/${r.reserve_id}/respond`, { accept: true })}>Assumir o trabalho</button>
+                  <button type="button" className="btn ghost sm" disabled={!!busy} onClick={() => call(`/me/reserves/${r.reserve_id}/respond`, { accept: false })}>Não posso</button>
+                </div>
+              ) : Date.now() < Date.parse(r.release_until) && (
+                <button type="button" className="btn ghost sm" style={{ marginTop: 6 }} disabled={!!busy}
+                  onClick={() => call(`/me/reserves/${r.reserve_id}/release`)}>Liberar sem custo (até {dt(r.release_until)})</button>
+              )}
+            </div>
+            <div className="pa-job-r"><b>{brl(r.fee)}</b><span className={`tag ${RES_ST[r.status]?.[1] ?? ""}`}>{RES_ST[r.status]?.[0] ?? r.status}</span></div>
+          </div>
+        ))}
+      </div>
     </>
   );
 }

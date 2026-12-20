@@ -12,9 +12,9 @@
 | 4.2 Limite de recorrência | ✅ Cinco janelas do anexo (2 por semana, 6 em 30 dias, 18 em 90 dias, 3 semanas seguidas, 3 vezes no mesmo dia e horário), em `marketplace.rules`, com trava, aviso a 80% e testes. Termos 2.1. Falta contar a reserva paga e o grupo econômico |
 | 4.3 Vagas da escala | ✅ Título com o serviço e o dia. A sugestão de contratar quando a lacuna se repete ainda falta |
 | 4.4 Liberdade de recusar | ✅ Teste prova que recusas não mudam a posição. A guarda por 5 anos ainda falta |
-| 4.5 Cancelamento simétrico | ⏳ Entra na próxima parte (check-in, cancelamento, multa e reserva) |
+| 4.5 Cancelamento simétrico | ✅ Empresa paga 50% (menos de 24 h) ou 100% (dispensa na chegada); profissional perde a prioridade da onda 1 por 7 ou 30 dias. Revisão após 3 faltas, nunca automática |
 | 4.6 Split | ⏳ Aguarda a conta sandbox: [asaas-sandbox.md](asaas-sandbox.md) |
-| 4.7 Reserva | ⏳ Próxima parte, com os ajustes daqui |
+| 4.7 Reserva | ✅ Opcional por vaga, 20% por cliente, bloqueio só no horário, liberação até 12 h antes, máximo 2 por semana, conta na recorrência |
 | 4.8 Diária mínima | ✅ Filtro opcional no perfil, no feed e nas ondas. A contraproposta ainda falta |
 | 4.9 Vocabulário | ✅ Teste que barra palavras de emprego nos textos do marketplace |
 | 4.10 Vaga descreve o serviço | ✅ Campos "O que precisa ser feito" e "Orientações do local" |

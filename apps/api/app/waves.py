@@ -28,8 +28,14 @@ async def _offer(conn, opportunity_id, wave: int, limit: int) -> int:
         str(opportunity_id))
     if o is None or o["status"] != "open" or o["fill_mode"] != "instant":
         return 0
-    rows = await conn.fetch("select professional_id from matching.rank_candidates($1::uuid, $2, true)",
-                            str(opportunity_id), limit)
+    # Onda 1: quem cancelou tarde ou faltou há pouco fica fora da exclusividade (marketplace.priority_holds) e
+    # recebe a oferta na onda 2, como todos. Consequência compensatória, sem bloqueio (modelo-intermediacao 4.5).
+    rows = await conn.fetch(
+        """select r.professional_id from matching.rank_candidates($1::uuid, $2, true) r
+           where $3 = 2 or not exists (select 1 from marketplace.priority_holds h
+                                        where h.professional_id = r.professional_id and h.until > now())
+           limit $4""",
+        str(opportunity_id), limit if wave == 2 else limit * 5, wave, limit)
     ids = [r["professional_id"] for r in rows]
     if not ids:
         return 0

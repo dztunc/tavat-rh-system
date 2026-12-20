@@ -261,6 +261,41 @@ async def patch_tenant(tenant_id: UUID, body: TenantPatch, claims: dict = Depend
     return {"ok": True}
 
 
+class TenantMarketplaceIn(BaseModel):
+    # percentual da reserva paga sobre a diária para este cliente; null volta ao padrão da plataforma
+    reserve_fee_pct: float | None = Field(None, ge=0, le=100)
+
+
+@router.get("/tenants/{tenant_id}/marketplace")
+async def get_tenant_marketplace(tenant_id: UUID, claims: dict = Depends(current_claims)):
+    async with user_tx(claims) as conn:
+        await _require(conn, "subscriptions.edit")
+    async with system_tx() as conn:
+        a = await conn.fetchrow("select activated_at, deactivated_at, reserve_fee_pct from marketplace.activations "
+                                "where tenant_id = $1", tenant_id)
+        default = await conn.fetchval("select reserve_fee_pct from marketplace.rules")
+    return {"active": bool(a and a["deactivated_at"] is None), "activated": a is not None,
+            "reserve_fee_pct": float(a["reserve_fee_pct"]) if a and a["reserve_fee_pct"] is not None else None,
+            "default_reserve_fee_pct": float(default)}
+
+
+@router.put("/tenants/{tenant_id}/marketplace")
+async def put_tenant_marketplace(tenant_id: UUID, body: TenantMarketplaceIn, claims: dict = Depends(current_claims)):
+    """Percentual da reserva paga por cliente (decidido: 20%, configurável por cliente)."""
+    async with user_tx(claims) as conn:
+        await _require(conn, "subscriptions.edit")
+    async with system_tx() as conn:
+        r = await conn.execute("update marketplace.activations set reserve_fee_pct = $2 where tenant_id = $1",
+                               tenant_id, body.reserve_fee_pct)
+        if r.endswith(" 0"):
+            raise HTTPException(status.HTTP_409_CONFLICT, "Esta empresa ainda não ativou o marketplace")
+        await conn.execute(
+            """insert into audit.events (tenant_id, actor_id, action, entity, entity_id, new_data)
+               values ($1, $2::uuid, 'MARKETPLACE_RESERVE_FEE_SET', 'marketplace.activations', $1, $3)""",
+            tenant_id, claims["sub"], {"reserve_fee_pct": body.reserve_fee_pct})
+    return {"ok": True}
+
+
 class SubscriptionIn(BaseModel):
     plan_id: str
     status: Literal["pending", "trial", "active", "past_due", "cancelled"]

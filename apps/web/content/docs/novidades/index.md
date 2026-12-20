@@ -7,6 +7,16 @@ updated: 2026-12-20
 owner: time de Produto
 ---
 
+## 20/12 · Marketplace · Chegada, faltas, cancelamentos e reserva paga
+
+- Chegada pela localização (até 200 m da unidade) ou pelo código de 4 dígitos que a vaga mostra ao gerente.
+- Falta marcada sozinha 60 min depois do início sem chegada. O profissional perde por 30 dias as ofertas exclusivas
+  da primeira onda; cancelar com menos de 24 h tira essa prioridade por 7 dias.
+- Do lado da empresa: cancelar com menos de 24 h custa 50% da diária, dispensar na chegada custa a diária inteira.
+  A tela avisa antes.
+- **Reserva paga:** a vaga pode ter profissionais de reserva, que recebem 20% da diária (configurável por cliente)
+  mesmo sem acionamento e assumem quando alguém cancela ou falta.
+
 ## 20/12 · Planejamento · Custo de fechar a escala
 
 - O cartão "Custo das lacunas" virou **Custo de fechar a escala**: compara contratar, módulo intermitente e hora

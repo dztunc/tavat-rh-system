@@ -34,7 +34,7 @@ anúncio. A posição considera o lance **e** a qualidade da vaga, e há limites
 
 ## Depois do aceite
 
-Check-in por localização (200 m) ou código, tabela de cancelamento, avaliações às cegas por 48 h e pagamento ao
-profissional em D+2.
+Chegada, faltas, cancelamentos e reserva paga já funcionam: veja [Candidatos e trabalhos](/docs/marketplace/candidatos).
+Ainda em desenho: avaliações às cegas por 48 h e pagamento ao profissional em D+2.
 
 Quer influenciar essas regras? Pergunte à IA e registre a sua sugestão.

@@ -720,6 +720,7 @@ function AdminTenants() {
   const [sales, setSales] = useState<TenantRow | null>(null);
   const [charge, setCharge] = useState<TenantRow | null>(null);
   const [edit, setEdit] = useState<TenantRow | null>(null);
+  const [mkt, setMkt] = useState<TenantRow | null>(null);
   const [creating, setCreating] = useState(false);
   const [msg, setMsg] = useState<{ kind: "err" | "ok"; text: string } | null>(null);
   async function toggle(row: TenantRow) {
@@ -764,6 +765,7 @@ function AdminTenants() {
                   <td className="row" style={{ flexWrap: "nowrap" }}>
                     {can("tenants.sales") && <button className="btn ghost sm" onClick={() => setSales(r)}>Comercial</button>}
                     {can("subscriptions.edit") && <button className="btn ghost sm" onClick={() => setEdit(r)}>Assinatura</button>}
+                    {can("subscriptions.edit") && <button className="btn ghost sm" onClick={() => setMkt(r)}>Marketplace</button>}
                     {can("subscriptions.edit") && !!r.monthly_estimate && r.plan !== null && <button className="btn ghost sm" onClick={() => setCharge(r)}>Cobrar</button>}
                     {can("tenants.status") && <button className="btn ghost sm" onClick={() => toggle(r)}>{r.status === "active" ? "Suspender" : "Reativar"}</button>}
                   </td>
@@ -775,9 +777,45 @@ function AdminTenants() {
       </div>
       {edit && plans.data && <SubscriptionForm row={edit} plans={plans.data} onClose={() => { setEdit(null); t.reload(); }} />}
       {sales && <SalesForm row={sales} onClose={() => { setSales(null); t.reload(); }} />}
+      {mkt && <MarketplaceForm row={mkt} onClose={(m) => { setMkt(null); if (m) setMsg({ kind: "ok", text: m }); }} />}
       {charge && <ChargeForm row={charge} onClose={(m) => { setCharge(null); t.reload(); if (m) setMsg({ kind: "ok", text: m }); }} />}
       {creating && plans.data && <NewTenant plans={plans.data} onClose={(m) => { setCreating(false); t.reload(); if (m) setMsg({ kind: "ok", text: m }); }} />}
     </>
+  );
+}
+
+/** Percentual da reserva paga deste cliente (padrão 20% da diária, decidido pela Tavat). */
+function MarketplaceForm({ row, onClose }: { row: TenantRow; onClose: (m?: string) => void }) {
+  const st = useApi<{ active: boolean; activated: boolean; reserve_fee_pct: number | null; default_reserve_fee_pct: number }>(
+    `/admin/tenants/${row.tenant_id}/marketplace`);
+  const [pct, setPct] = useState<string | null>(null);
+  const [msg, setMsg] = useState("");
+  const value = pct ?? (st.data?.reserve_fee_pct != null ? String(st.data.reserve_fee_pct) : "");
+  async function save() {
+    setMsg("");
+    try {
+      await api(`/admin/tenants/${row.tenant_id}/marketplace`, { method: "PUT",
+        body: JSON.stringify({ reserve_fee_pct: value === "" ? null : +value }) });
+      onClose(value === "" ? "Reserva volta ao percentual padrão." : `Reserva de ${row.name}: ${value}% da diária.`);
+    } catch (e) { setMsg(errMsg(e)); }
+  }
+  return (
+    <Modal title={`Marketplace · ${row.name}`} onClose={() => onClose()}>
+      {!st.data ? <p className="muted">{st.error || "Carregando…"}</p> : !st.data.activated ? (
+        <p className="muted">Esta empresa ainda não ativou o marketplace. O percentual da reserva só pode ser definido depois da ativação.</p>
+      ) : (
+        <>
+          <p className="muted small">{st.data.active ? "Marketplace ativo." : "Marketplace desativado pela empresa."} A reserva paga é
+            um percentual da diária pago ao profissional que fica disponível, acionado ou não.</p>
+          <label className="field"><span className="lbl">Reserva (% da diária)</span>
+            <input className="input" type="number" min={0} max={100} step="0.5" value={value}
+              placeholder={`padrão: ${st.data.default_reserve_fee_pct}%`} onChange={(e) => setPct(e.target.value)} /></label>
+          <p className="muted small">Deixe em branco para usar o padrão ({st.data.default_reserve_fee_pct}%). Vale para as reservas aceitas daqui em diante.</p>
+          <Alert>{msg}</Alert>
+          <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn" onClick={save}>Salvar</button></div>
+        </>
+      )}
+    </Modal>
   );
 }
 

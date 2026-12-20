@@ -1,6 +1,6 @@
 """Marketplace (anexo 1): profissionais, vagas, candidaturas, aceite imediato, trabalhos e avaliações."""
 
-from datetime import date, time
+from datetime import date, time, timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -477,9 +477,22 @@ async def my_engagements(claims: dict = Depends(current_claims)):
 
 
 class ProActionIn(BaseModel):
-    action: Literal["check_in", "check_out", "review"]
+    action: Literal["check_out", "review"]
     rating: int | None = Field(None, ge=1, le=5)
     comment: str | None = Field(None, max_length=1000)
+
+
+async def _tell_company(conn, engagement_id, kind: str, title: str, body: str | None = None) -> None:
+    """Avisa a equipe da empresa sobre um trabalho. {who} no título vira o nome do profissional."""
+    g = await conn.fetchrow(
+        """select g.tenant_id, o.id as opportunity_id, o.title, o.team_id, o.branch_id,
+                  matching.display_name(g.professional_id) as who
+           from engagements.engagements g join marketplace.opportunities o on o.id = g.opportunity_id
+           where g.id = $1""", engagement_id)
+    await inbox.add(await inbox.company_staff(conn, g["tenant_id"], team_id=g["team_id"], branch_id=g["branch_id"]),
+                    kind=kind, tenant_id=g["tenant_id"], path="/vagas", conn=conn,
+                    title=title.format(who=g["who"], title=g["title"]), body=body or g["title"],
+                    data={"engagement_id": str(engagement_id), "opportunity_id": str(g["opportunity_id"])})
 
 
 @router.post("/me/engagements/{engagement_id}")
@@ -490,18 +503,165 @@ async def professional_action(engagement_id: UUID, body: ProActionIn, claims: di
                                 engagement_id, body.action, body.rating, body.comment)
         except (asyncpg.CheckViolationError, asyncpg.NoDataFoundError, asyncpg.UniqueViolationError) as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, "Ação não permitida agora") from exc
-    if body.action in ("check_in", "check_out"):
+    if body.action == "check_out":
         async with system_tx() as conn:
-            g = await conn.fetchrow(
-                """select g.tenant_id, o.title, o.team_id, o.branch_id, matching.display_name(g.professional_id) as who
-                   from engagements.engagements g join marketplace.opportunities o on o.id = g.opportunity_id
-                   where g.id = $1""", engagement_id)
-            verb = "chegou e fez o check-in" if body.action == "check_in" else "encerrou o turno"
-            await inbox.add(await inbox.company_staff(conn, g["tenant_id"], team_id=g["team_id"], branch_id=g["branch_id"]),
-                            kind=f"engagement_{body.action}", tenant_id=g["tenant_id"], path="/vagas", conn=conn,
-                            title=f"{g['who']} {verb}", body=g["title"],
-                            data={"engagement_id": str(engagement_id)})
+            await _tell_company(conn, engagement_id, "engagement_check_out", "{who} encerrou o turno")
     return {"ok": True}
+
+
+class CheckInIn(BaseModel):
+    """Chegada: a localização do aparelho (a até 200 m da unidade) ou o código de 4 dígitos do gerente."""
+    lat: float | None = Field(None, ge=-90, le=90)
+    lng: float | None = Field(None, ge=-180, le=180)
+    code: str | None = Field(None, pattern=r"^\d{4}$")
+
+
+@router.post("/me/engagements/{engagement_id}/check-in")
+async def check_in(engagement_id: UUID, body: CheckInIn, claims: dict = Depends(current_claims)):
+    async with user_tx(claims) as conn:
+        try:
+            method = await conn.fetchval("select matching.check_in($1, $2, $3, $4)",
+                                         engagement_id, body.lat, body.lng, body.code)
+        except asyncpg.NoDataFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Trabalho não encontrado") from exc
+        except asyncpg.CheckViolationError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, _db_error(exc)) from exc
+        late = await conn.fetchval("select late from engagements.engagements where id = $1", engagement_id)
+    async with system_tx() as conn:
+        await _tell_company(conn, engagement_id, "engagement_check_in",
+                            "{who} chegou" + (" com atraso" if late else ""),
+                            "Chegada pelo código do local." if method == "code" else "Chegada pela localização do app.")
+    return {"ok": True, "method": method, "late": late}
+
+
+class CancelIn(BaseModel):
+    reason: str | None = Field(None, max_length=300)
+
+
+async def _fill_after_cancel(conn, opportunity_id) -> str:
+    """Um posto ficou livre. Primeiro aciona a próxima reserva (se houver e ainda der tempo); senão reabre a vaga.
+    Devolve 'reserve', 'reopened' ou 'full' (nenhum posto livre). A nova onda de ofertas, se for o caso, sai depois da transação."""
+    rid = await conn.fetchval("select marketplace.reserve_activate($1)", opportunity_id)
+    if rid:
+        x = await conn.fetchrow(
+            """select x.professional_id, x.tenant_id, o.title, o.work_date, o.start_time, r.reserve_response_min
+               from marketplace.reserves x join marketplace.opportunities o on o.id = x.opportunity_id
+               cross join marketplace.rules r where x.id = $1""", rid)
+        await inbox.add([x["professional_id"]], kind="reserve_activated", tenant_id=x["tenant_id"], path="/", conn=conn,
+                        title=f"Sua reserva foi acionada: {x['title']}",
+                        body=f"Um posto ficou livre para {x['work_date'].strftime('%d/%m')} às "
+                             f"{x['start_time'].strftime('%H:%M')}. Responda em até {x['reserve_response_min']} minutos. "
+                             "Se não puder, o único efeito é não receber o valor da reserva.",
+                        data={"reserve_id": str(rid), "opportunity_id": str(opportunity_id)})
+        return "reserve"
+    r = await conn.execute(
+        """update marketplace.opportunities o set status = 'open' where id = $1 and status = 'filled'
+             and (select count(*) from engagements.engagements g
+                   where g.opportunity_id = o.id and g.status <> 'cancelled') < o.slots""", opportunity_id)
+    return "full" if r.endswith(" 0") else "reopened"
+
+
+async def _reoffer(opportunity_id) -> None:
+    """Vaga de aceite imediato reaberta: oferece de novo a quem ainda não recebeu."""
+    async with system_tx() as conn:
+        mode = await conn.fetchval("select fill_mode from marketplace.opportunities where id = $1 and status = 'open'",
+                                   opportunity_id)
+    if mode == "instant":
+        await waves.start(opportunity_id)
+
+
+@router.post("/me/engagements/{engagement_id}/cancel")
+async def professional_cancel(engagement_id: UUID, body: CancelIn, claims: dict = Depends(current_claims)):
+    """Cancelamento pelo profissional depois dos 5 minutos de desfazer. Com menos de 24 h para o início, ele perde a
+    prioridade da onda 1 por 7 dias (consequência compensatória, nada disciplinar; modelo-intermediacao 4.5)."""
+    async with user_tx(claims) as conn:
+        try:
+            r = await conn.fetchrow("select * from marketplace.professional_cancel($1, $2)", engagement_id, body.reason)
+        except asyncpg.NoDataFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Trabalho não encontrado") from exc
+        except asyncpg.CheckViolationError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, _db_error(exc)) from exc
+    async with system_tx() as conn:
+        outcome = await _fill_after_cancel(conn, r["opportunity_id"])
+        await _tell_company(conn, engagement_id, "engagement_cancelled_by_pro", "{who} cancelou: {title}",
+                            "Acionamos a próxima reserva da vaga." if outcome == "reserve"
+                            else "A vaga voltou a ficar aberta para outros profissionais.")
+    if outcome == "reopened":
+        await _reoffer(r["opportunity_id"])
+    return {"ok": True, "late": r["late"], "outcome": outcome}
+
+
+# ---------------------------------------------------------------- reserva paga (lado do profissional)
+@router.get("/me/reserves/feed")
+async def reserve_feed(claims: dict = Depends(current_claims)):
+    async with user_tx(claims) as conn:
+        return _rows(await conn.fetch("select * from matching.reserve_feed()"))
+
+
+@router.get("/me/reserves")
+async def my_reserves(claims: dict = Depends(current_claims)):
+    async with user_tx(claims) as conn:
+        return _rows(await conn.fetch("select * from matching.my_reserves()"))
+
+
+@router.post("/opportunities/{opportunity_id}/reserve", status_code=201)
+async def reserve(opportunity_id: UUID, claims: dict = Depends(current_claims)):
+    """Reserva paga: disponibilidade só no horário da vaga, paga mesmo sem acionamento (modelo-intermediacao 4.7)."""
+    async with user_tx(claims) as conn:
+        try:
+            rid = await conn.fetchval("select marketplace.reserve_accept($1)", opportunity_id)
+        except asyncpg.NoDataFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Reserva não encontrada") from exc
+        except asyncpg.CheckViolationError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, _db_error(exc)) from exc
+    async with system_tx() as conn:
+        o = await conn.fetchrow("select tenant_id, title, team_id, branch_id, work_date from marketplace.opportunities "
+                                "where id = $1", opportunity_id)
+        who = await conn.fetchval("select matching.display_name($1::uuid)", claims["sub"])
+        await inbox.add(await inbox.company_staff(conn, o["tenant_id"], team_id=o["team_id"], branch_id=o["branch_id"]),
+                        kind="reserve_new", tenant_id=o["tenant_id"], path="/vagas", conn=conn,
+                        title=f"{who} ficou de reserva: {o['title']}",
+                        body=f"Se alguém cancelar até 2 h antes, a reserva é acionada para {o['work_date'].strftime('%d/%m')}.",
+                        data={"opportunity_id": str(opportunity_id), "reserve_id": str(rid)})
+    return {"id": str(rid)}
+
+
+@router.post("/me/reserves/{reserve_id}/release")
+async def release_reserve(reserve_id: UUID, claims: dict = Depends(current_claims)):
+    async with user_tx(claims) as conn:
+        try:
+            await conn.execute("select marketplace.reserve_release($1)", reserve_id)
+        except asyncpg.NoDataFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Reserva não encontrada") from exc
+        except asyncpg.CheckViolationError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, _db_error(exc)) from exc
+    return {"ok": True}
+
+
+class RespondIn(BaseModel):
+    accept: bool
+
+
+@router.post("/me/reserves/{reserve_id}/respond")
+async def respond_reserve(reserve_id: UUID, body: RespondIn, claims: dict = Depends(current_claims)):
+    async with user_tx(claims) as conn:
+        try:
+            eid = await conn.fetchval("select marketplace.reserve_respond($1, $2)", reserve_id, body.accept)
+        except asyncpg.NoDataFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Reserva não encontrada") from exc
+        except asyncpg.CheckViolationError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, _db_error(exc)) from exc
+        opp = await conn.fetchval("select opportunity_id from marketplace.reserves where id = $1", reserve_id)
+    async with system_tx() as conn:
+        if eid:
+            await _tell_company(conn, eid, "reserve_confirmed", "{who} assumiu o posto: {title}",
+                                "A reserva acionada confirmou o trabalho.")
+            outcome = None
+        else:
+            outcome = await _fill_after_cancel(conn, opp)
+    if outcome == "reopened":
+        await _reoffer(opp)
+    return {"ok": True, "engagement_id": str(eid) if eid else None}
 
 
 # ---------------------------------------------------------------- lado da empresa
@@ -522,6 +682,8 @@ class OpportunityIn(BaseModel):
     fill_mode: Literal["instant", "review"] = "instant"
     # orientações do local (onde se apresentar, segurança, uniforme por exigência sanitária): não são ordens
     site_notes: str | None = Field(None, max_length=1000)
+    # reserva paga: profissionais disponíveis só no horário da vaga, acionados se alguém cancelar (opcional)
+    reserve_slots: int = Field(0, ge=0, le=20)
 
 
 WEEKDAYS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
@@ -559,14 +721,14 @@ async def create_opportunity(conn, tenant_id: UUID, body: OpportunityIn, user_id
     return await conn.fetchval(
         """insert into marketplace.opportunities (tenant_id, branch_id, team_id, area_id, title, description, work_date,
              start_time, end_time, slots, daily_rate, city, state, location, source, schedule_version_id, created_by,
-             fill_mode, site_notes, status, published_at, published_by, gap_kind)
+             fill_mode, site_notes, status, published_at, published_by, gap_kind, reserve_slots)
            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::uuid, $18, $19,
                    case when $20 then 'draft' else 'open' end, case when $20 then null else now() end,
-                   case when $20 then null else $17::uuid end, $21)
+                   case when $20 then null else $17::uuid end, $21, $22)
            returning id""",
         tenant_id, body.branch_id, body.team_id, body.area_id, body.title, body.description, body.work_date,
         body.start_time, body.end_time, body.slots, body.daily_rate, city, state, loc, source, version_id, user_id,
-        body.fill_mode, body.site_notes, draft, gap_kind)
+        body.fill_mode, body.site_notes, draft, gap_kind, body.reserve_slots)
 
 
 @router.get("/tenants/{tenant_id}/opportunities")
@@ -624,6 +786,7 @@ class DraftIn(BaseModel):
     daily_rate: float | None = Field(None, gt=0)
     fill_mode: Literal["instant", "review"] | None = None
     site_notes: str | None = Field(None, max_length=1000)
+    reserve_slots: int | None = Field(None, ge=0, le=20)
 
 
 @router.patch("/tenants/{tenant_id}/opportunities/{opportunity_id}")
@@ -677,10 +840,32 @@ async def opportunity_detail(tenant_id: UUID, opportunity_id: UUID, claims: dict
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Vaga não encontrada")
         applicants = await conn.fetch("select * from matching.applicants($1)", opportunity_id)
         candidates = await conn.fetch("select * from matching.candidates($1, 50)", opportunity_id)
+        code = await conn.fetchval("select code from marketplace.checkin_codes where opportunity_id = $1", opportunity_id)
+        work = {str(r["id"]): dict(r) for r in await conn.fetch(
+            """select g.id, g.check_in_at, g.check_in_method, g.late, g.check_out_at, g.worked_minutes, g.company_owes,
+                      g.dismissed_at, g.no_show_by, g.cancelled_by,
+                      marketplace.starts_at(o.work_date, o.start_time) + make_interval(mins => r.no_show_after_min)
+                        as no_show_from,
+                      marketplace.starts_at(o.work_date, o.start_time) - make_interval(hours => r.free_cancel_hours)
+                        as free_cancel_until, r.company_late_cancel_pct
+               from engagements.engagements g join marketplace.opportunities o on o.id = g.opportunity_id
+               cross join marketplace.rules r where g.opportunity_id = $1""", opportunity_id)}
+    async with system_tx() as conn:
+        reserves = await conn.fetch(
+            """select x.id, x.status, x.fee, marketplace.reserve_fee_due(x.status, x.fee) as fee_due, x.activated_at,
+                      matching.display_name(x.professional_id) as display_name, x.created_at
+               from marketplace.reserves x where x.opportunity_id = $1 order by x.created_at""", opportunity_id)
     keep = ("id", "title", "description", "area", "work_date", "start_time", "end_time", "slots", "daily_rate",
-            "city", "state", "status", "source", "fill_mode", "site_notes", "published_at", "gap_kind")
-    return {"opportunity": _rows([{k: o[k] for k in keep}])[0],
-            "applicants": _rows(applicants), "candidates": _rows(candidates)}
+            "city", "state", "status", "source", "fill_mode", "site_notes", "published_at", "gap_kind", "reserve_slots")
+    people = []
+    for a in _rows(applicants):
+        extra = work.get(str(a["engagement_id"])) if a.get("engagement_id") else None
+        if extra:
+            extra.pop("id")
+            a.update(_rows([extra])[0])
+        people.append(a)
+    return {"opportunity": _rows([{k: o[k] for k in keep}])[0] | {"checkin_code": code},
+            "applicants": people, "candidates": _rows(candidates), "reserves": _rows(reserves)}
 
 
 @router.post("/tenants/{tenant_id}/opportunities/{opportunity_id}/cancel")
@@ -749,7 +934,7 @@ async def decide(tenant_id: UUID, application_id: UUID, body: DecisionIn, claims
 
 
 class EngagementActionIn(BaseModel):
-    action: Literal["complete", "no_show", "cancel", "review"]
+    action: Literal["check_in", "complete", "no_show", "cancel", "dismiss", "review"]
     rating: int | None = Field(None, ge=1, le=5)
     comment: str | None = Field(None, max_length=1000)
 
@@ -757,12 +942,16 @@ class EngagementActionIn(BaseModel):
 @router.post("/tenants/{tenant_id}/engagements/{engagement_id}")
 async def engagement_action(tenant_id: UUID, engagement_id: UUID, body: EngagementActionIn,
                             claims: dict = Depends(current_claims)):
-    allowed = {"complete": ("confirmed", "checked_in"), "no_show": ("confirmed",), "cancel": ("confirmed",)}
-    new_status = {"complete": "completed", "no_show": "no_show", "cancel": "cancelled"}
+    """Ações da empresa sobre um trabalho. As consequências são simétricas e compensatórias (modelo-intermediacao
+    4.5): cancelar com menos de 24 h deve parte da diária ao profissional; dispensar quem chegou deve a diária cheia.
+    A falta só pode ser marcada 60 min depois do início sem chegada (antes disso é atraso)."""
     async with user_tx(claims) as conn:
         await _staff(conn, tenant_id)
-        g = await conn.fetchrow("select * from engagements.engagements where tenant_id = $1 and id = $2",
-                                tenant_id, engagement_id)
+        g = await conn.fetchrow(
+            """select g.*, o.title, marketplace.starts_at(o.work_date, o.start_time) as starts, r.*
+               from engagements.engagements g join marketplace.opportunities o on o.id = g.opportunity_id
+               cross join marketplace.rules r where g.tenant_id = $1 and g.id = $2 for update of g""",
+            tenant_id, engagement_id)
         if g is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Trabalho não encontrado")
         if body.action == "review":
@@ -776,22 +965,68 @@ async def engagement_action(tenant_id: UUID, engagement_id: UUID, body: Engageme
             except asyncpg.UniqueViolationError as exc:
                 raise HTTPException(status.HTTP_409_CONFLICT, "Já avaliado") from exc
             return {"ok": True}
+        allowed = {"check_in": ("confirmed",), "complete": ("checked_in",), "no_show": ("confirmed",),
+                   "cancel": ("confirmed",), "dismiss": ("checked_in",)}
         if g["status"] not in allowed[body.action]:
             raise HTTPException(status.HTTP_409_CONFLICT, f"Não é possível no status {g['status']}")
-        await conn.execute(
-            "update engagements.engagements set status = $2, check_out_at = coalesce(check_out_at, "
-            "case when $2 = 'completed' then now() end) where id = $1", engagement_id, new_status[body.action])
-        if body.action == "cancel":
+        now = await conn.fetchval("select now()")
+        owes = 0.0
+        if body.action == "check_in":
+            if now < g["starts"] - timedelta(minutes=g["checkin_early_min"]):
+                raise HTTPException(status.HTTP_409_CONFLICT, "A chegada abre 15 minutos antes do início")
+            await conn.execute(
+                """update engagements.engagements set status = 'checked_in', check_in_at = now(),
+                     check_in_method = 'company', late = now() > $2 where id = $1""",
+                engagement_id, g["starts"] + timedelta(minutes=g["late_after_min"]))
+        elif body.action == "complete":
+            await conn.execute(
+                """update engagements.engagements set status = 'completed', check_out_at = coalesce(check_out_at, now()),
+                     check_out_by = coalesce(check_out_by, 'company'),
+                     worked_minutes = coalesce(worked_minutes, (extract(epoch from now() - check_in_at) / 60)::int)
+                   where id = $1""", engagement_id)
+        elif body.action == "no_show":
+            if now < g["starts"] + timedelta(minutes=g["no_show_after_min"]):
+                raise HTTPException(status.HTTP_409_CONFLICT,
+                                    f"A falta só pode ser marcada {g['no_show_after_min']} minutos depois do início. "
+                                    "Até lá, é atraso.")
+            await conn.execute("update engagements.engagements set status = 'no_show', no_show_at = now(), "
+                               "no_show_by = 'company' where id = $1", engagement_id)
+        elif body.action == "cancel":
+            if now >= g["starts"]:
+                raise HTTPException(status.HTTP_409_CONFLICT, "O trabalho já começou: use Dispensar depois da chegada")
+            if g["starts"] - now < timedelta(hours=g["free_cancel_hours"]):
+                owes = round(float(g["agreed_rate"]) * float(g["company_late_cancel_pct"]) / 100, 2)
+            await conn.execute(
+                """update engagements.engagements set status = 'cancelled', cancelled_at = now(), cancelled_by = 'company',
+                     cancel_reason = $2, company_owes = $3 where id = $1""",
+                engagement_id, body.comment or "Cancelado pela empresa", owes)
             await conn.execute("update marketplace.opportunities set status = 'open' where id = $1 and status = 'filled'",
                                g["opportunity_id"])
-        title = await conn.fetchval("select title from marketplace.opportunities where id = $1", g["opportunity_id"])
+        elif body.action == "dismiss":
+            owes = float(g["agreed_rate"])
+            await conn.execute(
+                """update engagements.engagements set status = 'cancelled', cancelled_at = now(), cancelled_by = 'company',
+                     cancel_reason = $2, dismissed_at = now(), company_owes = $3,
+                     check_out_at = now(), check_out_by = 'company' where id = $1""",
+                engagement_id, body.comment or "Dispensado na chegada", owes)
+        title = g["title"]
+    money = f"R$ {owes:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
     msg = {"cancel": ("engagement_cancelled", f"Trabalho cancelado: {title}",
-                      "A empresa cancelou este trabalho. Ele saiu da sua agenda."),
+                      "A empresa cancelou este trabalho. Ele saiu da sua agenda."
+                      + (f" Como foi com menos de {g['free_cancel_hours']} h, você recebe {money}." if owes else "")),
+           "dismiss": ("engagement_dismissed", f"Dispensa registrada: {title}",
+                       f"A empresa dispensou o trabalho depois da sua chegada. Você recebe a diária cheia ({money})."),
            "no_show": ("engagement_no_show", f"Falta registrada: {title}",
-                       "A empresa registrou que você não compareceu. Se não for verdade, fale com o suporte."),
+                       "A empresa registrou que você não compareceu. Por 30 dias, você não recebe as ofertas "
+                       "exclusivas da primeira onda; as outras vagas continuam abertas para você. Se não for verdade, "
+                       "fale com o suporte."),
+           "check_in": ("engagement_checked_in", f"Chegada confirmada: {title}",
+                        "A empresa confirmou a sua chegada."),
            "complete": ("engagement_completed", f"Trabalho concluído: {title}",
                         "Conte como foi: avalie a empresa no app.")}[body.action]
     async with system_tx() as c:
+        if body.action == "no_show":
+            await c.execute("select marketplace.hold($1, $2, 'no_show')", g["professional_id"], engagement_id)
         if body.action == "cancel":
             from ..notify import notify_user
             await notify_user(c, g["professional_id"], template=msg[0], subject=msg[1], body=msg[2], cta="Abrir a Tavat",
@@ -799,6 +1034,28 @@ async def engagement_action(tenant_id: UUID, engagement_id: UUID, body: Engageme
         else:
             await inbox.add([g["professional_id"]], kind=msg[0], title=msg[1], body=msg[2], path="/",
                             tenant_id=tenant_id, conn=c)
+    if body.action == "cancel":
+        await _reoffer(g["opportunity_id"])
+    return {"ok": True, "company_owes": owes}
+
+
+@router.post("/tenants/{tenant_id}/opportunities/{opportunity_id}/reserves/activate")
+async def activate_reserve(tenant_id: UUID, opportunity_id: UUID, claims: dict = Depends(current_claims)):
+    """A empresa aciona a próxima reserva (por exemplo, sabe que alguém não vai vir). Até 2 h antes do início."""
+    async with user_tx(claims) as conn:
+        await _staff(conn, tenant_id)
+        ok = await conn.fetchval("select 1 from marketplace.opportunities where tenant_id = $1 and id = $2",
+                                 tenant_id, opportunity_id)
+        if not ok:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Vaga não encontrada")
+    async with system_tx() as conn:
+        rid = await conn.fetchval("select id from marketplace.reserves where opportunity_id = $1 "
+                                  "and status = 'activation_pending'", opportunity_id)
+        if rid:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Já há uma reserva acionada aguardando resposta")
+        if await _fill_after_cancel(conn, opportunity_id) != "reserve":
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                "Não há reserva disponível ou o prazo de acionamento (2 h antes) acabou")
     return {"ok": True}
 
 

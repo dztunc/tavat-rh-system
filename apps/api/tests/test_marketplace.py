@@ -58,6 +58,13 @@ async def test_full_cycle(client, h):
     mine = (await client.get("/me/engagements", headers=h("pro"))).json()
     assert any(e["engagement_id"] == eng for e in mine), mine
 
+    # Concluir exige a chegada registrada; a vaga do seed é no futuro, então a chegada entra direto no banco
+    # (a janela de chegada é testada em test_checkin_reserva.py).
+    early = await client.post(f"/tenants/{TENANT_A}/engagements/{eng}", json={"action": "complete"}, headers=h("rh_a"))
+    assert early.status_code == 409, early.text
+    async with db.system_tx() as conn:
+        await conn.execute("update engagements.engagements set status = 'checked_in', check_in_at = now(), "
+                           "check_in_method = 'company' where id = $1::uuid", eng)
     r = await client.post(f"/tenants/{TENANT_A}/engagements/{eng}", json={"action": "complete"}, headers=h("rh_a"))
     assert r.status_code == 200, r.text
     r = await client.post(f"/tenants/{TENANT_A}/engagements/{eng}", json={"action": "review", "rating": 5},

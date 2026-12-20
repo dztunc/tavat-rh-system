@@ -12,7 +12,16 @@ type OppRow = { id: string; title: string; area: string; work_date: string; star
   fill_mode?: string; gap_kind?: GapKind | null };
 type Applicant = { application_id: string; professional_id: string; status: string; display_name: string;
   phone: string | null; headline: string | null; daily_rate: number | null; avg_rating: number | null; jobs_done: number;
-  message: string | null; engagement_id: string | null; engagement_status: string | null };
+  message: string | null; engagement_id: string | null; engagement_status: string | null;
+  check_in_at?: string | null; check_in_method?: string | null; late?: boolean | null; check_out_at?: string | null;
+  worked_minutes?: number | null; company_owes?: number | null; no_show_by?: string | null; cancelled_by?: string | null;
+  no_show_from?: string; free_cancel_until?: string; company_late_cancel_pct?: number };
+type ReserveRow = { id: string; status: string; fee: number; fee_due: number; display_name: string; activated_at: string | null };
+const RES_STATUS: Record<string, [string, string]> = {
+  reserved: ["De reserva", "acc"], activation_pending: ["Acionada, aguardando", "warn"], activated: ["Assumiu a vaga", "ok"],
+  released: ["Liberou", ""], declined: ["Não atendeu", ""], expired: ["Não precisou", ""],
+};
+const hhmm = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 type Candidate = { professional_id: string; display_name: string; headline: string | null; daily_rate: number | null;
   distance_km: number | null; avg_rating: number | null; jobs_done: number; applied: boolean };
 
@@ -165,7 +174,8 @@ function NewOpportunity({ tenantId, onClose }: { tenantId: string; onClose: (id?
   const areas = useApi<Area[]>("/areas");
   const org = useApi<{ branches: { id: string; name: string; city: string | null }[] }>(`/tenants/${tenantId}/org`);
   const [f, setF] = useState({ title: "", area_id: "", work_date: "", start_time: "10:00", end_time: "18:00",
-    slots: 1, daily_rate: 150, branch_id: "", description: "", site_notes: "", fill_mode: "instant" as "instant" | "review" });
+    slots: 1, daily_rate: 150, branch_id: "", description: "", site_notes: "", fill_mode: "instant" as "instant" | "review",
+    reserve_slots: 0 });
   const [msg, setMsg] = useState("");
   useEffect(() => { if (org.data?.branches[0] && !f.branch_id) setF((x) => ({ ...x, branch_id: org.data!.branches[0].id })); },
     [org.data, f.branch_id]);
@@ -207,6 +217,9 @@ function NewOpportunity({ tenantId, onClose }: { tenantId: string; onClose: (id?
           <label className="field"><span className="lbl">Quantas pessoas</span><input className="input" type="number" min={1} value={f.slots} onChange={set("slots")} /></label>
           <label className="field"><span className="lbl">Diária (R$)</span><input className="input" type="number" min={5} step="5" value={f.daily_rate} onChange={set("daily_rate")} /></label>
         </div>
+        <label className="field"><span className="lbl">Profissionais de reserva (opcional)</span>
+          <input className="input" type="number" min={0} max={20} value={f.reserve_slots} onChange={set("reserve_slots")} />
+          <small className="muted">Ficam disponíveis no horário e assumem se alguém cancelar ou faltar. Cada reserva custa uma parte da diária, paga mesmo sem acionamento.</small></label>
         <label className="field"><span className="lbl">O que precisa ser feito (opcional)</span>
           <input className="input" value={f.description} onChange={set("description")} maxLength={500}
             placeholder="Ex.: atendimento no balcão e reposição de vitrine" /></label>
@@ -231,7 +244,8 @@ function NewOpportunity({ tenantId, onClose }: { tenantId: string; onClose: (id?
 }
 
 function OpportunityDetail({ tenantId, id, onClose }: { tenantId: string; id: string; onClose: () => void }) {
-  const d = useApi<{ opportunity: OppRow & { description: string | null; fill_mode?: string; site_notes?: string | null }; applicants: Applicant[]; candidates: Candidate[] }>(
+  const d = useApi<{ opportunity: OppRow & { description: string | null; fill_mode?: string; site_notes?: string | null;
+    checkin_code?: string | null; reserve_slots?: number }; applicants: Applicant[]; candidates: Candidate[]; reserves: ReserveRow[] }>(
     `/tenants/${tenantId}/opportunities/${id}`);
   const [msg, setMsg] = useState<{ kind: "err" | "ok"; text: string } | null>(null);
   const [review, setReview] = useState<string | null>(null);
@@ -241,26 +255,39 @@ function OpportunityDetail({ tenantId, id, onClose }: { tenantId: string; id: st
     try { await api(path, { method: "POST", body: JSON.stringify(body) }); setMsg({ kind: "ok", text: ok }); d.reload(); }
     catch (e) { setMsg({ kind: "err", text: errMsg(e) }); }
   }
+  const eng = (a: Applicant, action: string, ok: string, ask?: string) => {
+    if (ask && !window.confirm(ask)) return;
+    run(`/tenants/${tenantId}/engagements/${a.engagement_id}`, { action }, ok);
+  };
+  const now = Date.now();
   if (!d.data) return <Modal title="Vaga" onClose={onClose}><p className="muted">{d.error || "Carregando…"}</p></Modal>;
   const o = d.data.opportunity;
   return (
     <Modal title={o.title} onClose={onClose} wide>
       <p className="muted">{o.area} · {weekday(o.work_date)} {fmtDate(o.work_date)} · {o.start_time}–{o.end_time} · {o.city} · <b>{brl(o.daily_rate)}</b> · {o.slots} vaga(s)</p>
       {msg && <div style={{ marginTop: 10 }}><Alert kind={msg.kind}>{msg.text}</Alert></div>}
+      {o.status !== "draft" && o.checkin_code && (
+        <p className="small" style={{ marginTop: 8 }}>Código de chegada: <b style={{ fontSize: "1.2em", letterSpacing: 3 }}>{o.checkin_code}</b>
+          <span className="muted"> · mostre a quem chegar se a localização não funcionar. Chegada a até 200 m da unidade é registrada sozinha.</span></p>)}
       {o.status === "draft" && <DraftReview tenantId={tenantId} o={o} onDone={(text) => { setMsg({ kind: "ok", text }); d.reload(); }}
         onError={(text) => setMsg({ kind: "err", text })} />}
       {o.status === "draft" ? null : o.fill_mode === "instant"
         ? <p className="muted small" style={{ marginTop: 10 }}><b>Aceite imediato:</b> os 10 profissionais mais bem avaliados recebem primeiro; aos 2 min, todos os compatíveis; aos 10 min, o feed. Quem aceitar primeiro leva, e você recebe um aviso.</p>
         : <h3 style={{ margin: "16px 0 8px" }}>Candidaturas</h3>}
-      {o.status === "draft" || o.fill_mode === "instant" ? null : !d.data.applicants.length ? <p className="muted small">Ninguém se candidatou ainda.</p> : (
+      {o.status !== "draft" && o.fill_mode === "instant" && d.data.applicants.some((a) => a.engagement_id) && <h3 style={{ margin: "16px 0 8px" }}>Quem vai</h3>}
+      {o.status === "draft" || (o.fill_mode === "instant" && !d.data.applicants.some((a) => a.engagement_id)) ? null : !d.data.applicants.length ? <p className="muted small">Ninguém se candidatou ainda.</p> : (
         <ul className="people">
-          {d.data.applicants.map((a) => (
+          {d.data.applicants.filter((a) => o.fill_mode !== "instant" || a.engagement_id).map((a) => (
             <li key={a.application_id}>
               <div style={{ flex: 1 }}>
                 <b>{a.display_name}</b> <span className="muted small">{stars(a.avg_rating)} · {a.jobs_done} trabalhos</span>
                 {a.headline && <div className="small">{a.headline}</div>}
                 {a.message && <div className="small muted">“{a.message}”</div>}
                 {a.phone && <div className="small">WhatsApp: {a.phone}</div>}
+                {a.check_in_at && <div className="small">Chegou {hhmm(a.check_in_at)}{a.check_in_method === "code" ? " (código)" : a.check_in_method === "geo" ? " (localização)" : a.check_in_method === "company" ? " (confirmado por você)" : ""}{a.late ? " · com atraso" : ""}
+                  {a.worked_minutes != null && ` · ${Math.floor(a.worked_minutes / 60)}h${String(a.worked_minutes % 60).padStart(2, "0")} no local`}</div>}
+                {!!a.company_owes && <div className="small">Valor devido ao profissional: <b>{brl(a.company_owes)}</b></div>}
+                {a.engagement_status === "no_show" && <div className="small muted">Falta registrada {a.no_show_by === "system" ? "automaticamente (60 min sem chegada)" : "por você"}.</div>}
               </div>
               {a.status === "applied" && o.status === "open" && (
                 <>
@@ -273,10 +300,22 @@ function OpportunityDetail({ tenantId, id, onClose }: { tenantId: string; id: st
               {a.engagement_id && (
                 <>
                   <span className="tag ok">{ENG_STATUS[a.engagement_status ?? ""] ?? a.engagement_status}</span>
-                  {(a.engagement_status === "confirmed" || a.engagement_status === "checked_in") && (
-                    <button className="btn sm" onClick={() => run(`/tenants/${tenantId}/engagements/${a.engagement_id}`, { action: "complete" }, "Trabalho concluído.")}>Concluir</button>)}
                   {a.engagement_status === "confirmed" && (
-                    <button className="btn ghost sm" onClick={() => run(`/tenants/${tenantId}/engagements/${a.engagement_id}`, { action: "no_show" }, "Falta registrada.")}>Não veio</button>)}
+                    <button className="btn sm" onClick={() => eng(a, "check_in", "Chegada confirmada.")}>Confirmar chegada</button>)}
+                  {a.engagement_status === "checked_in" && (<>
+                    <button className="btn sm" onClick={() => eng(a, "complete", "Trabalho concluído.")}>Concluir</button>
+                    <button className="btn ghost sm" onClick={() => eng(a, "dismiss", "Dispensa registrada.",
+                      `Dispensar ${a.display_name}? A pessoa já chegou: a diária é devida por inteiro.`)}>Dispensar</button>
+                  </>)}
+                  {a.engagement_status === "confirmed" && (
+                    <button className="btn ghost sm" disabled={!!a.no_show_from && now < Date.parse(a.no_show_from)}
+                      title={a.no_show_from ? `Disponível a partir de ${hhmm(a.no_show_from)} (60 min após o início)` : undefined}
+                      onClick={() => eng(a, "no_show", "Falta registrada.")}>Não veio</button>)}
+                  {a.engagement_status === "confirmed" && (
+                    <button className="btn ghost sm" onClick={() => eng(a, "cancel", "Cancelado. A vaga volta a ser oferecida.",
+                      a.free_cancel_until && now > Date.parse(a.free_cancel_until)
+                        ? `Cancelar com menos de 24 h? Você paga ${a.company_late_cancel_pct ?? 50}% da diária ao profissional.`
+                        : `Cancelar a participação de ${a.display_name}? Sem custo: faltam mais de 24 h.`)}>Cancelar</button>)}
                   {a.engagement_status === "completed" && (
                     <button className="btn ghost sm" onClick={() => setReview(a.engagement_id)}>Avaliar</button>)}
                 </>
@@ -293,6 +332,27 @@ function OpportunityDetail({ tenantId, id, onClose }: { tenantId: string; id: st
           </select>
           <button className="btn sm" onClick={() => { run(`/tenants/${tenantId}/engagements/${review}`, { action: "review", rating }, "Avaliação enviada."); setReview(null); }}>Enviar</button>
         </div>
+      )}
+      {(o.reserve_slots ?? 0) > 0 && o.status !== "draft" && (
+        <>
+          <h3 style={{ margin: "16px 0 8px" }}>Reservas ({d.data.reserves.filter((r) => ["reserved", "activation_pending", "activated", "expired"].includes(r.status)).length}/{o.reserve_slots})</h3>
+          {!d.data.reserves.length ? <p className="muted small">Nenhum profissional de reserva ainda.</p> : (
+            <ul className="people">
+              {d.data.reserves.map((r) => (
+                <li key={r.id}>
+                  <div style={{ flex: 1 }}><b>{r.display_name}</b> <span className="muted small">reserva de {brl(r.fee)}{r.fee_due ? "" : " · sem custo"}</span></div>
+                  <span className={`tag ${RES_STATUS[r.status]?.[1] ?? ""}`}>{RES_STATUS[r.status]?.[0] ?? r.status}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {d.data.reserves.some((r) => r.status === "reserved") && (
+            <div className="row" style={{ marginTop: 8 }}>
+              <button className="btn sm" onClick={() => run(`/tenants/${tenantId}/opportunities/${id}/reserves/activate`, {}, "Reserva acionada. A pessoa tem 30 min para responder.")}>Acionar reserva</button>
+              <span className="muted small">Use quando alguém avisar que não vem. Cancelamentos e faltas já acionam sozinhos.</span>
+            </div>
+          )}
+        </>
       )}
       <h3 style={{ margin: "16px 0 8px" }}>Profissionais compatíveis na região</h3>
       {!d.data.candidates.length ? <p className="muted small">Nenhum profissional disponível com essa área, dia e distância.</p> : (
@@ -324,7 +384,7 @@ function DraftReview({ tenantId, o, onDone, onError }: {
 }) {
   const [f, setF] = useState({ title: o.title, description: o.description ?? "", site_notes: o.site_notes ?? "",
     daily_rate: o.daily_rate, slots: o.slots, start_time: o.start_time.slice(0, 5), end_time: o.end_time.slice(0, 5),
-    fill_mode: (o.fill_mode ?? "instant") as "instant" | "review" });
+    fill_mode: (o.fill_mode ?? "instant") as "instant" | "review", reserve_slots: (o as { reserve_slots?: number }).reserve_slots ?? 0 });
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setF({ ...f, [k]: e.target.type === "number" ? +e.target.value : e.target.value });
@@ -361,6 +421,8 @@ function DraftReview({ tenantId, o, onDone, onError }: {
         <label className="field"><span className="lbl">Quantas pessoas</span>
           <input className="input" type="number" min={1} value={f.slots} onChange={set("slots")} /></label>
       </div>
+      <label className="field"><span className="lbl">Profissionais de reserva (opcional)</span>
+        <input className="input" type="number" min={0} max={20} value={f.reserve_slots} onChange={set("reserve_slots")} /></label>
       <div className="two">
         <label className="field"><span className="lbl">Início</span><input className="input" type="time" value={f.start_time} onChange={set("start_time")} /></label>
         <label className="field"><span className="lbl">Fim</span><input className="input" type="time" value={f.end_time} onChange={set("end_time")} /></label>

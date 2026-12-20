@@ -156,9 +156,9 @@ O profissional daria lance de quanto aceita receber, e a empresa escolheria. Iss
 | Momento | Regra |
 |---|---|
 | Lembretes | Notificação 24 h e 2 h antes. Confirmação "Estou a caminho" opcional. |
-| Chegada (check-in) | Pelo app, a até 200 m do local e de 15 min antes a 15 min depois do início. Ou por um código de 4 dígitos que o gerente mostra na tela dele. |
-| Atraso | Mais de 15 min: a empresa pode marcar atraso. Mais de 60 min sem chegada vira **falta**. |
-| Saída (check-out) | Pelo app ou pelo gerente. As horas reais ficam registradas; hora extra só com o "sim" dos dois lados. |
+| Chegada (check-in) | ✅ Pelo app, a até 200 m da unidade, de 15 min antes a 60 min depois do início. Sem localização da unidade (ou do celular), por um código de 4 dígitos que o gerente vê na vaga. A empresa também pode confirmar a chegada. |
+| Atraso | ✅ Chegada mais de 15 min depois do início fica marcada como atraso, só como registro. Sem chegada 60 min depois do início, o sistema marca **falta** (varredura a cada 5 min) e a empresa também pode marcar. |
+| Saída (check-out) | ✅ Pelo app ou pelo gerente (Concluir). O tempo no local fica registrado; hora extra só com o "sim" dos dois lados. |
 | Avaliação | Os dois lados avaliam em até 48 h (1 a 5 estrelas, mais etiquetas). Se um lado não avaliar, nada conta para ninguém (avaliação às cegas). |
 | Pagamento | A empresa paga diária + 15% de comissão + destaque, se houver. O repasse ao profissional sai em até D+2 depois da saída, sem contestação aberta. |
 
@@ -167,12 +167,29 @@ O profissional daria lance de quanto aceita receber, e a empresa escolheria. Iss
 | Quem | Quando | Consequência |
 |---|---|---|
 | Profissional | Até 5 min depois do aceite | Sem penalidade |
-| Profissional | Mais de 24 h antes | Sem penalidade, mas conta na taxa de comparecimento |
-| Profissional | Menos de 24 h antes | Cai no ranking por 7 dias |
-| Profissional | Falta sem aviso | Cai no ranking por 30 dias; 3 faltas em 90 dias suspendem o perfil para revisão da Tavat |
+| Profissional | Mais de 24 h antes | Sem consequência, mas conta na taxa de comparecimento |
+| Profissional | Menos de 24 h antes | Fica 7 dias sem as ofertas exclusivas da onda 1 (as outras vagas seguem abertas) |
+| Profissional | Falta sem aviso | Fica 30 dias sem as ofertas exclusivas da onda 1; 3 faltas em 90 dias levam o perfil à revisão da Tavat, que decide com direito de contestar (nada é automático) |
 | Empresa | Mais de 24 h antes | Sem custo; a vaga é reaberta ou cancelada |
 | Empresa | Menos de 24 h antes | Paga 50% da diária ao profissional |
 | Empresa | Profissional chegou e foi dispensado | Paga 100% da diária |
+
+✅ Implementado em `20261220192251_checkin_falta_reserva.sql` com os prazos e percentuais em `marketplace.rules`.
+Quando alguém cancela ou falta, a vaga primeiro aciona um **profissional reserva** (7.3); sem reserva, volta às ondas.
+O valor devido ao profissional fica em `engagements.company_owes` e entra na cobrança da Fase 5.
+
+### 7.3 Profissional reserva (reserva paga)
+
+| Ponto | Regra |
+|---|---|
+| Quem cria | A empresa define, por vaga, quantas reservas quer (0 a 20). |
+| Quem aceita | Profissionais compatíveis, como qualquer oferta. Opcional; conta no limite de recorrência e no conflito de horário. Máximo de 2 reservas por semana. |
+| Preço | 20% da diária (padrão), configurável por cliente no backoffice. Pago mesmo sem acionamento. |
+| Bloqueio | Só no horário da vaga, nunca no dia inteiro. |
+| Liberar | Sem custo até 12 h antes. Depois disso a reserva vale. |
+| Acionamento | Automático quando alguém cancela ou falta, ou manual pela empresa, até 2 h antes do início (ou durante a falta). A pessoa tem 30 min para responder. |
+| Não atender | O único efeito é não receber a reserva; a próxima reserva é acionada. |
+| Sem acionamento | A reserva encerra no horário da vaga e o valor é devido. |
 
 ### 7.2 Contestação
 Qualquer lado pode abrir contestação em até 48 h depois da saída. A equipe Tavat decide pelo backoffice. Enquanto isso, o repasse daquele trabalho fica parado.

@@ -72,6 +72,31 @@ O endereço do túnel muda a cada execução. Quando mudar, atualize a URL no pa
 4. O Asaas chama o webhook e a fatura fica paga na tela **Assinatura**.
 5. Se não ficar, veja `docker compose logs api` e o histórico de envios do webhook no painel.
 
+### Webhook recusado com 401
+
+Ao recusar uma chamada, a API registra no log o tamanho do token recebido e os nomes dos cabeçalhos, nunca os
+valores. O token certo tem o tamanho de `ASAAS_WEBHOOK_TOKEN`.
+
+- **Tamanho diferente:** o token no painel não é igual ao do `.env`. Cole de novo, sem espaços nem aspas.
+- **0 caracteres:** o Asaas não mandou o cabeçalho `asaas-access-token`. Em 20/12/2026, um webhook criado pelo
+  painel do sandbox (versão 2) ficou assim mesmo com o token salvo, e regravar o token não resolveu. Um webhook novo,
+  criado pela API com `apiVersion: 3` e o token na criação, funcionou na primeira chamada:
+
+  ```bash
+  docker compose exec api python - <<'EOF'
+  import os, httpx
+  h = {"access_token": os.environ["ASAAS_API_KEY"]}
+  print(httpx.post("https://api-sandbox.asaas.com/v3/webhooks", headers=h, json={
+      "name": "tavat-local", "url": "https://<algo>.trycloudflare.com/api/billing/webhook/asaas",
+      "email": "<seu e-mail>", "enabled": True, "interrupted": False, "apiVersion": 3,
+      "authToken": os.environ["ASAAS_WEBHOOK_TOKEN"], "sendType": "SEQUENTIALLY",
+      "events": ["PAYMENT_CREATED", "PAYMENT_UPDATED", "PAYMENT_CONFIRMED", "PAYMENT_RECEIVED",
+                 "PAYMENT_OVERDUE", "PAYMENT_DELETED", "PAYMENT_REFUNDED", "PAYMENT_RECEIVED_IN_CASH_UNDONE"]}).status_code)
+  EOF
+  ```
+
+  Depois, desative o webhook antigo no painel para ele parar de acumular penalidades.
+
 Limitações do sandbox:
 
 - não aplica juros, multa e desconto em boleto ou Pix;

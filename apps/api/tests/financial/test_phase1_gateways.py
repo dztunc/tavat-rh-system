@@ -118,12 +118,12 @@ async def test_adaptador_asaas_monta_os_pedidos():
 
     gw = mock_asaas(handler)
     from datetime import date
-    sid = await gw.create_subscription(customer_id="cus_1", value=249.999, billing_type="PIX", next_due=date(2027, 1, 5),
+    sid = await gw.create_subscription(customer_id="cus_1", value_cents=24999, billing_type="PIX", next_due=date(2027, 1, 5),
                                        description="Tavat", external_reference="tavat-sub-1")
     req = seen[-1]
     body = json.loads(req.content)
     assert sid == "sub_nova" and req.url.host == "api-sandbox.asaas.com" and req.headers["access_token"] == "chave-teste"
-    assert body == {"customer": "cus_1", "billingType": "PIX", "value": 250.0, "nextDueDate": "2027-01-05",
+    assert body == {"customer": "cus_1", "billingType": "PIX", "value": 249.99, "nextDueDate": "2027-01-05",
                     "cycle": "MONTHLY", "description": "Tavat", "externalReference": "tavat-sub-1"}
     assert await gw.find_subscription("tavat-sub-1") == "sub_viva"        # ignora registro apagado
     assert seen[-1].url.params["externalReference"] == "tavat-sub-1"

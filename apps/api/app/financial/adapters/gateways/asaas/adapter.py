@@ -5,6 +5,7 @@ from collections.abc import Callable
 from datetime import date
 
 from .....config import Settings, get_settings
+from ....money import to_reais
 from ....ports import WebhookEvent
 from . import mapper
 from .client import AsaasClient
@@ -41,18 +42,18 @@ class AsaasGateway:
         row = await self.client.find_one("/subscriptions", external_reference)
         return row["id"] if row else None
 
-    async def create_subscription(self, *, customer_id: str, value: float, billing_type: str, next_due: date,
+    async def create_subscription(self, *, customer_id: str, value_cents: int, billing_type: str, next_due: date,
                                   description: str, external_reference: str) -> str:
         out = await self.client.call("POST", "/subscriptions", {
-            "customer": customer_id, "billingType": billing_type, "value": round(value, 2),
+            "customer": customer_id, "billingType": billing_type, "value": to_reais(value_cents),
             "nextDueDate": next_due.isoformat(), "cycle": "MONTHLY", "description": description,
             "externalReference": external_reference})
         return out["id"]
 
-    async def update_subscription(self, subscription_id: str, *, value: float, billing_type: str,
+    async def update_subscription(self, subscription_id: str, *, value_cents: int, billing_type: str,
                                   description: str) -> None:
         await self.client.call("POST", f"/subscriptions/{subscription_id}", {
-            "value": round(value, 2), "billingType": billing_type, "description": description,
+            "value": to_reais(value_cents), "billingType": billing_type, "description": description,
             "updatePendingPayments": True})
 
     async def cancel_subscription(self, subscription_id: str) -> None:

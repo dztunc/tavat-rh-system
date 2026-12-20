@@ -64,13 +64,13 @@ const JOB_ST: Record<string, [string, string]> = {
   no_show: ["Não compareceu", "bad"], cancelled: ["Cancelado", ""],
 };
 
-export function ProfessionalApp({ name }: { name: string }) {
+export function ProfessionalApp({ name, start }: { name: string; start?: string }) {
   const prof = useApi<{ profile: ProProfileData | null }>("/me/professional");
   const jobs = useApi<Job[]>("/me/engagements");
   const [tab, setTab] = useState<Tab>("feed");
   const [offer, setOffer] = useState<Feed | null>(null);
   const [job, setJob] = useState<string | null>(null);
-  const [verify, setVerify] = useState(false);
+  const [verify, setVerify] = useState(start === "verificacao");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 

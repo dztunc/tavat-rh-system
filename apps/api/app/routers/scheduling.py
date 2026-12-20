@@ -310,7 +310,16 @@ async def publish(tenant_id: UUID, version_id: UUID, claims: dict = Depends(curr
         await conn.execute(
             "update scheduling.schedule_versions set status = 'discarded' where schedule_id = $1 and status = 'draft'",
             grid["version"]["schedule_id"])
-    return {"ok": True, "warnings": [c for c in grid["conflicts"] if c["severity"] == "warning"]}
+    from .. import inbox
+    from ..db import system_tx
+    async with system_tx() as conn:
+        team = await conn.fetchval("select team_id from scheduling.schedules where id = $1", grid["version"]["schedule_id"])
+        people = await inbox.team_employees(conn, tenant_id, team) if team else []
+        await inbox.add(people, kind="schedule_published", tenant_id=tenant_id, path="/", conn=conn,
+                        title="Sua escala foi publicada",
+                        body="Confira seus dias de trabalho e folgas no app.", data={"version_id": str(version_id)})
+    return {"ok": True, "warnings": [c for c in grid["conflicts"] if c["severity"] == "warning"],
+            "notified": len(people)}
 
 
 @router.post("/tenants/{tenant_id}/versions/{version_id}/discard")

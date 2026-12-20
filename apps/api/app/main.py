@@ -9,7 +9,7 @@ from . import db
 from .observability import init_sentry
 from .config import get_settings
 from .routers import (admin, admin_assistant, assistant, auth, billing, help, legal, marketplace, members, onboarding,
-                      planner, scheduling, tenants, verification)
+                      notifications, planner, scheduling, tenants, verification)
 
 
 @asynccontextmanager
@@ -110,6 +110,7 @@ app.include_router(billing.router)
 app.include_router(help.router)
 app.include_router(help.admin_router)
 app.include_router(verification.router)
+app.include_router(notifications.router)
 
 
 @app.get("/health", tags=["infra"])

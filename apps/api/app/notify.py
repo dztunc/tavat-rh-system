@@ -77,29 +77,46 @@ async def send_code(conn, user_id: UUID | str, code: str, purpose: str) -> str |
                               name=p["full_name"], user_id=user_id)
 
 
+async def _wants_email(conn, user_id, mandatory: bool) -> bool:
+    if mandatory:
+        return True
+    return await conn.fetchval(
+        "select coalesce((select email from notification.preferences where user_id = $1::uuid), true)", str(user_id))
+
+
 async def notify_admins(conn, tenant_id, *, template: str, subject: str, body: str, cta: str, path: str,
-                        roles=("tenant_admin",)) -> int:
-    """Aviso por e-mail aos administradores da empresa (sem e-mail configurado, fica simulado)."""
+                        roles=("tenant_admin",), mandatory: bool = True) -> int:
+    """Aviso aos administradores da empresa: no sino e no push de todos, e por e-mail para quem tem e-mail
+    (sem Resend configurado, o e-mail fica simulado). Devolve quantos e-mails saíram."""
+    from . import inbox
     s = get_settings()
     rows = await conn.fetch(
         """select p.user_id, p.full_name, p.email from identity.memberships m
            join identity.user_profiles p on p.user_id = m.user_id
-           where m.tenant_id = $1 and m.active and m.role = any($2::text[]) and coalesce(p.email, '') <> ''""",
+           where m.tenant_id = $1 and m.active and m.role = any($2::text[])""",
         tenant_id, list(roles))
+    await inbox.add([r["user_id"] for r in rows], kind=template, title=subject, body=body, path=path,
+                    tenant_id=tenant_id, conn=conn)
+    sent = 0
     for r in rows:
+        if not r["email"] or not await _wants_email(conn, r["user_id"], mandatory):
+            continue
         await queue_message(conn, channel="email" if s.resend_api_key else "simulated", to=r["email"], template=template,
                             params={"name": (r["full_name"] or "").split(" ")[0], "subject": subject, "body": body,
                                     "cta": cta, "link": f"{s.app_url}{path}"},
                             user_id=r["user_id"], tenant_id=tenant_id)
-    return len(rows)
+        sent += 1
+    return sent
 
 
 async def notify_user(conn, user_id, *, template: str, subject: str, body: str, cta: str, path: str,
-                      tenant_id=None) -> bool:
-    """Aviso por e-mail para uma pessoa (profissional, por exemplo). Sem e-mail cadastrado, não envia."""
+                      tenant_id=None, mandatory: bool = True) -> bool:
+    """Aviso para uma pessoa: no sino e no push, e por e-mail se houver e-mail cadastrado."""
+    from . import inbox
     s = get_settings()
+    await inbox.add([user_id], kind=template, title=subject, body=body, path=path, tenant_id=tenant_id, conn=conn)
     p = await conn.fetchrow("select full_name, email from identity.user_profiles where user_id = $1::uuid", str(user_id))
-    if not p or not p["email"]:
+    if not p or not p["email"] or not await _wants_email(conn, user_id, mandatory):
         return False
     await queue_message(conn, channel="email" if s.resend_api_key else "simulated", to=p["email"], template=template,
                         params={"name": (p["full_name"] or "").split(" ")[0], "subject": subject, "body": body,

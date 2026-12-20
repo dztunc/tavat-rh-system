@@ -40,6 +40,9 @@ x-api-env: &api-env
   CNPJ_LOOKUP: ${CNPJ_LOOKUP:-brasilapi}
   KYC_PROVIDER: ${KYC_PROVIDER:-manual}
   VERIFICATION_RETENTION_DAYS: ${VERIFICATION_RETENTION_DAYS:-180}
+  VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+  VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+  VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:suporte@tavat.com.br}
 
 services:
   traefik:

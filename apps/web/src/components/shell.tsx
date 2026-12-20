@@ -47,12 +47,12 @@ export const initials = (name: string) =>
 type Space = { key: string; label: string };
 
 export function Shell({ product, groups, active, crumb, user, spaces, spaceKey, onSpace, onLogout, onSearch,
-  searchPlaceholder, side, sideLabel, children }: {
+  searchPlaceholder, side, sideLabel, actions, children }: {
   product: string; groups: NavGroup[]; active: string; crumb: string;
   user: { name: string; role: string };
   spaces: Space[]; spaceKey: string; onSpace: (k: string) => void; onLogout: () => void;
   onSearch?: (q: string) => void; searchPlaceholder?: string;
-  side?: React.ReactNode; sideLabel?: string; children: React.ReactNode;
+  side?: React.ReactNode; sideLabel?: string; actions?: React.ReactNode; children: React.ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [drawer, setDrawer] = useState(false);
@@ -116,6 +116,7 @@ export function Shell({ product, groups, active, crumb, user, spaces, spaceKey, 
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={searchPlaceholder ?? "Buscar…"} aria-label="Buscar" />
             </form>
           )}
+          {actions}
           <a className="ib" href="/docs" target="_blank" rel="noreferrer" title="Ajuda e documentação"><Icon name="book" /><span className="hide-sm">Ajuda</span></a>
           {side && (
             <button className={`ib ai${sideOpen ? " on" : ""}`} onClick={toggleSide} aria-pressed={sideOpen}

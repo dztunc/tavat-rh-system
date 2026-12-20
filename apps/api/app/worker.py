@@ -253,10 +253,130 @@ async def daily_verification(ctx: dict) -> dict:
     return out
 
 
+async def _db():
+    conn = await asyncpg.connect(get_settings().database_url, statement_cache_size=0)
+    await conn.set_type_codec("jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
+    return conn
+
+
+def _webpush(sub: dict, payload: str) -> int:
+    """Envia um push (biblioteca síncrona: roda numa thread). Devolve o status HTTP do serviço de push."""
+    from pywebpush import WebPushException, webpush
+    s = get_settings()
+    try:
+        r = webpush(subscription_info=sub, data=payload, vapid_private_key=s.vapid_private_key,
+                    vapid_claims={"sub": s.vapid_subject}, ttl=6 * 3600, timeout=15)
+        return getattr(r, "status_code", 201)
+    except WebPushException as exc:
+        return exc.response.status_code if exc.response is not None else 0
+
+
+async def send_push(ctx: dict, inbox_id: str) -> str:
+    """Leva um aviso do sino para os aparelhos da pessoa, respeitando preferências e horário de silêncio.
+    Inscrição que o serviço de push diz não existir mais (404/410) é apagada; outras falhas contam até 5."""
+    import asyncio
+    s = get_settings()
+    conn = await _db()
+    try:
+        n = await conn.fetchrow(
+            """select i.*, coalesce(p.push, true) as push_on, p.quiet_start, p.quiet_end,
+                      (now() at time zone 'America/Sao_Paulo')::time as local_now
+               from notification.inbox i left join notification.preferences p on p.user_id = i.user_id
+               where i.id = $1::uuid""", inbox_id)
+        if n is None:
+            if ctx.get("job_try", 1) < 3:
+                raise Retry(defer=3)
+            return "não encontrado"
+        if n["pushed_at"] or n["read_at"]:
+            return "já enviado ou lido"
+        if not n["push_on"]:
+            return "push desligado"
+        qs, qe, now = n["quiet_start"], n["quiet_end"], n["local_now"]
+        if qs and qe and ((qs <= now < qe) if qs < qe else (now >= qs or now < qe)):
+            return "horário de silêncio"
+        subs = await conn.fetch("select * from notification.push_subscriptions where user_id = $1", n["user_id"])
+        if not subs:
+            return "sem aparelhos"
+        payload = json.dumps({"id": str(n["id"]), "title": n["title"], "body": n["body"], "path": n["path"] or "/",
+                              "tag": n["kind"]})
+        sent = 0
+        for sub in subs:
+            if not (s.vapid_public_key and s.vapid_private_key):
+                log.info("[push simulado] %s para %s: %s", n["kind"], n["user_id"], n["title"])
+                sent += 1
+                continue
+            code = await asyncio.to_thread(_webpush, {"endpoint": sub["endpoint"],
+                                                      "keys": {"p256dh": sub["p256dh"], "auth": sub["auth"]}}, payload)
+            if code in (200, 201, 202):
+                sent += 1
+                await conn.execute("update notification.push_subscriptions set failures = 0, last_used_at = now() "
+                                   "where id = $1", sub["id"])
+            elif code in (404, 410):
+                await conn.execute("delete from notification.push_subscriptions where id = $1", sub["id"])
+            else:
+                await conn.execute(
+                    """with u as (update notification.push_subscriptions set failures = failures + 1 where id = $1
+                                  returning id, failures)
+                       delete from notification.push_subscriptions where id in (select id from u where failures >= 5)""",
+                    sub["id"])
+        if sent:
+            await conn.execute("update notification.inbox set pushed_at = now() where id = $1", n["id"])
+        return f"{sent} aparelho(s)"
+    finally:
+        await conn.close()
+
+
+async def engagement_reminders(ctx: dict) -> dict:
+    """A cada 10 minutos: lembra o profissional 24 h e 2 h antes do trabalho confirmado (uma vez cada)."""
+    from . import inbox
+    conn = await _db()
+    out = {"24h": 0, "2h": 0}
+    try:
+        rows = await conn.fetch(
+            """select g.id, g.professional_id, g.tenant_id, o.title, o.city, o.start_time,
+                      coalesce(c.trade_name, t.name) as company,
+                      extract(epoch from ((o.work_date + o.start_time) at time zone 'America/Sao_Paulo') - now()) / 60
+                        as minutes
+               from engagements.engagements g
+               join marketplace.opportunities o on o.id = g.opportunity_id
+               join platform.tenants t on t.id = g.tenant_id
+               left join lateral (select trade_name from organization.companies c where c.tenant_id = g.tenant_id
+                                  order by created_at limit 1) c on true
+               where g.status = 'confirmed'
+                 and o.work_date between current_date - 1 and current_date + 2""")
+        for r in rows:
+            m = float(r["minutes"])
+            for key, lo, hi, when in (("24h", 23 * 60, 24 * 60 + 15, "amanhã"), ("2h", 100, 135, "daqui a 2 horas")):
+                if lo <= m <= hi and await inbox.once(f"rem{key}:{r['id']}", conn):
+                    await inbox.add([r["professional_id"]], kind=f"engagement_reminder_{key}", conn=conn,
+                                    tenant_id=r["tenant_id"], path="/",
+                                    title=f"Trabalho {when}: {r['title']}",
+                                    body=f"{r['company']} · começa às {r['start_time'].strftime('%H:%M')} em {r['city']}. "
+                                         "Chegue com 10 minutos de folga para o check-in.",
+                                    data={"engagement_id": str(r["id"])})
+                    out[key] += 1
+    finally:
+        await conn.close()
+    return out
+
+
+async def daily_cleanup(ctx: dict) -> dict:
+    conn = await _db()
+    try:
+        return {"inbox_pruned": await conn.fetchval("select notification.prune()"),
+                "sent_once_pruned": int((await conn.execute(
+                    "delete from notification.sent_once where created_at < now() - interval '30 days'")).split()[-1])}
+    finally:
+        await conn.close()
+
+
 class WorkerSettings:
-    functions = [ping, clickup_create_task, send_notification, daily_billing_notices, daily_verification]
+    functions = [ping, clickup_create_task, send_notification, daily_billing_notices, daily_verification,
+                 send_push, engagement_reminders, daily_cleanup]
     cron_jobs = [cron(daily_billing_notices, hour={12}, minute={0}, run_at_startup=False),   # 12h UTC = 9h em Brasília
-                 cron(daily_verification, hour={6}, minute={0}, run_at_startup=False)]
+                 cron(daily_verification, hour={6}, minute={0}, run_at_startup=False),
+                 cron(daily_cleanup, hour={6}, minute={30}, run_at_startup=False),
+                 cron(engagement_reminders, minute=set(range(0, 60, 10)), run_at_startup=False)]
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
     max_jobs = 10
     max_tries = 5

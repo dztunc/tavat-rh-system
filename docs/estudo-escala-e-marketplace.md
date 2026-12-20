@@ -135,7 +135,7 @@ segurança.
 | 4 | ✅ Tirar o marketplace dos recursos do plano; ativação e termos próprios; vaga manual sem plano de escala (migração 20261220180110; `marketplace.activations`; termos `marketplace` 1.0 com a seção 4 dos termos de uso) | Médio |
 | 5 | ✅ Menu de formas de resolver a lacuna, com as internas primeiro (migração 20261220182858; `routers/gap_menu.py`; cada escolha em `scheduling.gap_resolutions`, o que também atende a 5.4) | Médio |
 | 6 | ✅ Planejador comparando formas de fechar a escala: contratar, intermitente e hora extra, sem o marketplace (`closing_costs` em `apps/api/app/scheduling/planner.py`; premissas a confirmar com o contador) | Alto |
-| 7 | Duas notas e dois contratos | Depende do contador e do advogado |
+| 7 | 🟡 Duas notas e dois contratos: minutas e especificação prontas em `docs/juridico/`; decisões DEC-JUR-A, DEC-FIS-A e DEC-FIS-B na Central do projeto (migração 20261220184314). Falta a revisão do advogado e do contador | Depende do contador e do advogado |
 
 ## 7. O que continua com o advogado
 

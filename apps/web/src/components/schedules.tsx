@@ -131,6 +131,7 @@ function VersionView({ tenantId, versionId, onChanged }:
   const [msg, setMsg] = useState<{ kind: "err" | "ok"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [peaks, setPeaks] = useState(false);
+  const [gapDay, setGapDay] = useState<string | null>(null);
   const grid = g.data;
   const draft = grid?.version.status === "draft";
   const errors = useMemo(() => grid?.conflicts.filter((c) => c.severity === "error") ?? [], [grid]);
@@ -196,6 +197,7 @@ function VersionView({ tenantId, versionId, onChanged }:
         {deficit ? `${deficit} turnos sem cobertura no mês (${gapText(byKind)})` : "Cobertura completa"}
         {grid.version.status === "published" ? ` · ${grid.acknowledged} colaboradores deram ciência` : ""}
         {draft ? " · Clique num dia para alternar trabalho/folga." : ""}
+        {deficit ? " · Clique na cobertura em vermelho para ver como resolver a lacuna." : ""}
       </p>
       {msg && <div style={{ marginTop: 10 }}><Alert kind={msg.kind}>{msg.text}</Alert></div>}
 
@@ -236,8 +238,11 @@ function VersionView({ tenantId, versionId, onChanged }:
               <td className="name">Na loja / mínimo</td>
               {grid.days.map((d) => (
                 <td key={d.date} className={d.deficit ? "bad" : ""}
-                  title={`${d.have} de ${d.need}${d.deficit ? ` · falta: ${gapText(d.gap)}` : ""}`}>
-                  {d.have}/{d.need}
+                  title={`${d.have} de ${d.need}${d.deficit ? ` · falta: ${gapText(d.gap)} · clique para ver como resolver` : ""}`}>
+                  {d.deficit ? (
+                    <button style={LINK_BTN} onClick={() => setGapDay(d.date)}
+                      aria-label={`Como resolver a falta de ${fmtDate(d.date)}`}>{d.have}/{d.need}</button>
+                  ) : <>{d.have}/{d.need}</>}
                 </td>
               ))}
             </tr>
@@ -257,6 +262,8 @@ function VersionView({ tenantId, versionId, onChanged }:
       <p className="legend small muted"><span className="cell work">T</span> trabalho <span className="cell off">F</span> folga <span className="cell absence">A</span> férias/afastamento
         {deficit > 0 && <> · Lacuna: <b>I</b> imprevista, <b>P</b> pico, <b>E</b> estrutural{mk.data?.active ? " (vai ao marketplace por no máximo 3 semanas seguidas no mesmo dia da semana)" : ""}</>}
         {grid.days.some((d) => d.peak) && <> · ▲ dia de pico</>}</p>
+      {gapDay && <GapMenu tenantId={tenantId} versionId={versionId} day={gapDay}
+        onClose={(changed) => { setGapDay(null); if (changed) g.reload(); }} />}
       {peaks && <PeakDays tenantId={tenantId} teamId={grid.version.team_id} start={grid.version.period_start}
         end={grid.version.period_end} onClose={() => { setPeaks(false); g.reload(); }} />}
 
@@ -272,6 +279,114 @@ function VersionView({ tenantId, versionId, onChanged }:
         </details>
       )}
     </div>
+  );
+}
+
+const LINK_BTN: React.CSSProperties = { background: "none", border: 0, padding: 0, color: "inherit", font: "inherit",
+  textDecoration: "underline", cursor: "pointer" };
+
+type GapOptions = {
+  date: string; need: number; have: number; deficit: number; gap?: Record<GapKind, number>;
+  peak?: { extra: number; reason: string }; future: boolean;
+  swap: { available: boolean; options: { employee_id: string; name: string; swap_date: string }[] };
+  transfer: { options: { id: string; full_name: string; team: string; branch: string }[] };
+  marketplace: { active: boolean; blocked: string | null };
+  history: { choice: string; slots: number; note: string | null; created_at: string; created_by: string | null }[];
+};
+const CHOICE: Record<string, string> = { swap: "Troca de folga", transfer: "Remanejamento", overtime: "Hora extra",
+  hire: "Contratação", marketplace: "Marketplace", open: "Deixada em aberto" };
+
+/* Formas de resolver uma lacuna, com as internas primeiro (estudo escala × marketplace, 5.2). */
+function GapMenu({ tenantId, versionId, day, onClose }:
+  { tenantId: string; versionId: string; day: string; onClose: (changed: boolean) => void }) {
+  const url = `/tenants/${tenantId}/versions/${versionId}/gaps/${day}`;
+  const o = useApi<GapOptions>(url);
+  const [note, setNote] = useState("");
+  const [msg, setMsg] = useState<{ kind: "err" | "ok"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [changed, setChanged] = useState(false);
+
+  async function resolve(choice: string, extra: Record<string, string> = {}, done = "Decisão registrada.") {
+    setBusy(true); setMsg(null);
+    try {
+      await api(url, { method: "POST", body: JSON.stringify({ choice, note: note || null, ...extra }) });
+      setChanged(true); setNote(""); setMsg({ kind: "ok", text: done }); await o.reload();
+    } catch (e) { setMsg({ kind: "err", text: errMsg(e) }); } finally { setBusy(false); }
+  }
+
+  const g = o.data;
+  const structural = !!g?.gap?.structural;
+  return (
+    <Modal title={`Como resolver a lacuna de ${weekday(day)} ${fmtDate(day)}`} onClose={() => onClose(changed)} wide>
+      {!g ? <p className="muted">Carregando…</p> : (
+        <>
+          <p className="muted small">
+            {g.deficit ? `Faltam ${g.deficit} (${g.have} de ${g.need})` : `Coberto (${g.have} de ${g.need})`}
+            {g.gap && g.deficit ? ` · ${gapText(g.gap)}` : ""}{g.peak ? ` · pico: ${g.peak.reason}` : ""}.
+            As formas internas vêm primeiro.
+          </p>
+          {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
+
+          <h3>1. Trocar folga</h3>
+          {!g.swap.available ? <p className="muted small">Só num rascunho: crie uma nova versão da escala para trocar folgas.</p>
+            : !g.swap.options.length ? <p className="muted small">Ninguém de folga neste dia pode trocar com um dia da mesma semana em que a equipe tem sobra.</p>
+            : <ul className="err-list">{g.swap.options.map((s) => (
+              <li key={s.employee_id + s.swap_date} className="row">
+                <span style={{ flex: 1 }}><b>{s.name}</b> trabalha neste dia e folga {weekday(s.swap_date)} {fmtDate(s.swap_date)}</span>
+                <button className="btn ghost sm" disabled={busy || !g.deficit}
+                  onClick={() => resolve("swap", { employee_id: s.employee_id, swap_date: s.swap_date }, "Folga trocada no rascunho.")}>Trocar</button>
+              </li>))}</ul>}
+
+          <h3>2. Remanejar de outra equipe</h3>
+          {!g.transfer.options.length ? <p className="muted small">Ninguém da mesma função com sobra em outra equipe neste dia (é preciso ter escala das outras equipes).</p>
+            : <ul className="err-list">{g.transfer.options.map((c) => (
+              <li key={c.id} className="row">
+                <span style={{ flex: 1 }}><b>{c.full_name}</b> · {c.branch} · {c.team}</span>
+                <button className="btn ghost sm" disabled={busy || !g.deficit}
+                  onClick={() => resolve("transfer", { employee_id: c.id }, "Remanejamento registrado.")}>Remanejar</button>
+              </li>))}</ul>}
+
+          <h3>3. Hora extra ou banco de horas</h3>
+          <p className="muted small">Alguém da equipe cobre com hora extra ou banco de horas, dentro dos limites da CLT e do
+            acordo da empresa (descanso de 11 h entre jornadas e no máximo 2 h extras por dia).</p>
+          <button className="btn ghost sm" disabled={busy} onClick={() => resolve("overtime")}>Registrar: vamos de hora extra</button>
+
+          <h3>4. Contratar</h3>
+          <p className="muted small">{structural
+            ? "Esta falta já nasce na escala planejada: é necessidade da equipe. O caminho é contratar, fixo ou intermitente."
+            : "Se a falta se repete, contratar (fixo ou intermitente) resolve de vez."}</p>
+          <button className="btn ghost sm" disabled={busy} onClick={() => resolve("hire")}>Registrar: vamos contratar</button>
+
+          {g.marketplace.active && (
+            <>
+              <h3>5. Trabalho pontual no marketplace</h3>
+              {g.marketplace.blocked ? <p className="muted small">{g.marketplace.blocked}</p> : (
+                <>
+                  <p className="muted small">Cria um rascunho de vaga em Vagas. Nada é publicado até você revisar.</p>
+                  <button className="btn ghost sm" disabled={busy || !g.deficit || !g.future}
+                    onClick={() => resolve("marketplace", {}, "Rascunho de vaga criado em Vagas.")}>Criar rascunho de vaga</button>
+                </>
+              )}
+            </>
+          )}
+
+          <div className="row" style={{ marginTop: 14 }}>
+            <input className="input" style={{ flex: 1 }} placeholder="Observação (opcional)" maxLength={500} value={note}
+              onChange={(e) => setNote(e.target.value)} />
+            <button className="btn ghost sm" disabled={busy} onClick={() => resolve("open")}>Deixar em aberto</button>
+          </div>
+
+          {!!g.history.length && (
+            <>
+              <h3 style={{ marginTop: 14 }}>Decisões deste dia</h3>
+              <ul className="err-list">{g.history.map((h, i) => (
+                <li key={i}>{CHOICE[h.choice] ?? h.choice} · {h.slots} · {h.created_by ?? "—"} em {new Date(h.created_at).toLocaleString("pt-BR")}
+                  {h.note ? ` · ${h.note}` : ""}</li>))}</ul>
+            </>
+          )}
+        </>
+      )}
+    </Modal>
   );
 }
 

@@ -858,4 +858,12 @@ async def opportunities_from_gaps(tenant_id: UUID, version_id: UUID, body: GapsI
                     branch_id=branch, team_id=team_id), claims["sub"], "coverage_gap", version_id, draft=True,
                     gap_kind=kind)
                 created.append({"id": str(oid), "date": day["date"], "slots": slots, "gap_kind": kind})
+        # Registro da escolha, dia a dia (prova de que o marketplace foi uma opção entre outras).
+        for d in sorted({c["date"] for c in created}):
+            ids = [c["id"] for c in created if c["date"] == d]
+            await conn.execute(
+                """insert into scheduling.gap_resolutions (tenant_id, team_id, version_id, gap_date, choice, slots,
+                     detail, created_by) values ($1, $2, $3, $4, 'marketplace', $5, $6, $7::uuid)""",
+                tenant_id, team_id, version_id, date.fromisoformat(d),
+                sum(c["slots"] for c in created if c["date"] == d), {"opportunities": ids}, claims["sub"])
     return {"created": created, "blocked": blocked, "drafts": True}

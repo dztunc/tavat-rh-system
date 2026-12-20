@@ -7,6 +7,13 @@ updated: 2026-12-20
 owner: time de Produto
 ---
 
+## 20/12 · Escalas · Formas de resolver cada lacuna
+
+- Clique na cobertura em vermelho de um dia para ver as formas de resolver a lacuna, com as internas primeiro:
+  trocar folga, remanejar de outra equipe, hora extra, contratar e, por último, o marketplace (se ativado).
+- Trocar folga e remanejar são feitos ali mesmo. Cada decisão fica registrada no dia.
+- Quem é remanejado de outra equipe passa a contar na cobertura do dia.
+
 ## 20/12 · Marketplace · Produto à parte, com ativação própria
 
 - O marketplace saiu dos planos de escala: não tem mensalidade e funciona mesmo sem assinatura da escala.

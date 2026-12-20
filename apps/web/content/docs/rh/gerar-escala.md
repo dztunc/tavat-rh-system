@@ -60,8 +60,23 @@ Para declarar um pico, clique em **Dias de pico** na escala, escolha o dia, quan
 O mínimo daquele dia sobe; gere a escala de novo para o motor distribuir as folgas levando o pico em conta. Pico
 repetido no mesmo dia da semana por 4 semanas seguidas deixa de ser pico e passa a contar como estrutural.
 
-Se quiser, leve as lacunas ao marketplace: em **Levar lacunas ao marketplace**, a Tavat cria um rascunho de vaga
-por dia futuro e por tipo de lacuna, já com o número de pessoas que faltam. Nada é publicado até você revisar e
+### Como resolver uma lacuna
+
+Clique na cobertura em vermelho de um dia para abrir as formas de resolver, nesta ordem:
+
+1. **Trocar folga**: alguém de folga nesse dia trabalha nele e folga num dia da mesma semana em que a equipe tem
+   sobra. A pessoa continua com os mesmos dias de trabalho na semana. Só num rascunho.
+2. **Remanejar de outra equipe**: alguém da mesma função, que já trabalharia nesse dia numa equipe com sobra, atende
+   aqui. Não cria dia extra. Só o RH registra.
+3. **Hora extra ou banco de horas**, dentro dos limites da CLT e do acordo da empresa.
+4. **Contratar**, fixo ou pelo módulo intermitente. É o caminho para a lacuna estrutural.
+5. **Trabalho pontual no marketplace**, só com o marketplace ativado: cria um rascunho de vaga.
+
+Cada escolha fica registrada no dia (quem decidiu, quando e a observação), e dá para registrar também
+**Deixar em aberto**.
+
+Com o marketplace ativado, dá também para levar todas as lacunas de uma vez: em **Levar lacunas ao marketplace**, a
+Tavat cria um rascunho de vaga por dia futuro e por tipo de lacuna, já com o número de pessoas que faltam. Nada é publicado até você revisar e
 publicar cada rascunho em **Vagas**. Veja [Abrir vagas e cobrir lacunas](/docs/marketplace/abrir-vagas).
 
 :::nota Por que o limite na lacuna estrutural

@@ -264,15 +264,29 @@ async def _version_grid(conn, tenant_id: UUID, version_id: UUID) -> dict:
             "kind": r["kind"], "start": fmt_time(r["start_time"]), "end": fmt_time(r["end_time"])}
         if r["kind"] == "work":
             work_now.setdefault(r["work_date"], set()).add(r["employee_id"])
+    # Remanejamentos: quem vem de outra equipe cobre o dia aqui; quem sai daqui para outra não cobre.
+    moved_in: dict[date, int] = {}
+    moved_out: dict[date, set[str]] = {}
+    for t in await conn.fetch(
+        """select employee_id::text, work_date, to_team_id = $2 as incoming from scheduling.transfers
+           where tenant_id = $1 and status = 'planned' and (to_team_id = $2 or from_team_id = $2)
+             and work_date between $3 and $4""", tenant_id, v["team_id"], v["period_start"], v["period_end"]):
+        if t["incoming"]:
+            moved_in[t["work_date"]] = moved_in.get(t["work_date"], 0) + 1
+        else:
+            moved_out.setdefault(t["work_date"], set()).add(t["employee_id"])
     days = []
     d = v["period_start"]
     while d <= v["period_end"]:
         need = ctx["coverage"].get((d.weekday() + 1) % 7, 0) + extra.get(d, 0)
         # Escalado(a) mas ausente (atestado, afastamento registrado depois) não cobre o dia.
-        have = sum(1 for e in work_now.get(d, set()) if d not in absences.get(e, set()))
+        have = sum(1 for e in work_now.get(d, set())
+                   if d not in absences.get(e, set()) and e not in moved_out.get(d, set())) + moved_in.get(d, 0)
         day = {"date": d.isoformat(), "need": need, "have": have, "deficit": max(0, need - have)}
         if d in peaks:
             day["peak"] = {"extra": peaks[d]["extra"], "reason": peaks[d]["reason"]}
+        if moved_in.get(d):
+            day["transfers_in"] = moved_in[d]
         days.append(day)
         d += timedelta(days=1)
     await classify_days(conn, tenant_id, dict(v), days, absent_at, peaks, work_now)

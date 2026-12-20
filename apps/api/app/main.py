@@ -10,8 +10,8 @@ from .financial.adapters.gateways import registry as gateways
 from .financial.errors import GatewayError
 from .observability import init_sentry
 from .config import get_settings
-from .routers import (admin, admin_assistant, assistant, auth, billing, help, legal, marketplace, members, onboarding,
-                      notifications, planner, project, scheduling, tenants, verification)
+from .routers import (admin, admin_assistant, assistant, auth, billing, gap_menu, help, legal, marketplace, members,
+                      notifications, onboarding, planner, project, scheduling, tenants, verification)
 
 
 @asynccontextmanager
@@ -107,6 +107,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(tenants.router)
 app.include_router(scheduling.router)
+app.include_router(gap_menu.router)
 app.include_router(marketplace.router)
 app.include_router(onboarding.router)
 app.include_router(assistant.router)

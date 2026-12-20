@@ -7,6 +7,7 @@ Rodar: arq app.worker.WorkerSettings
 
 import json
 import logging
+from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 import asyncpg
@@ -15,6 +16,7 @@ from arq import Retry
 from arq.connections import RedisSettings
 from arq.cron import cron
 
+from . import durable
 from .config import get_settings
 
 from .observability import init_sentry
@@ -111,43 +113,69 @@ async def _send_email(http: httpx.AsyncClient, to: str, template: str, params: d
     return r.json().get("id", "")
 
 
+# Fila de mensagens (ADR-009): o envio rápido vem do Redis; o que ficar para trás o cron recupera pelo banco.
+OUTBOX = durable.Queue(
+    name="notification.outbox", table="notification.outbox", pending="status = 'pending'",
+    dead_set="status = 'failed', secret = null",          # dead-letter: o código não fica guardado
+    max_attempts=5, base_backoff_s=30, min_age_s=20, max_age=timedelta(hours=24))
+
+
+async def _dispatch(n: dict, params: dict) -> str:
+    """Manda pelo canal da mensagem. Devolve o id do provedor."""
+    if n["channel"] == "whatsapp":
+        return await _send_http(_send_whatsapp, n["to_address"], n["secret"] or "")
+    if n["channel"] == "email":
+        return await _send_http(_send_email, n["to_address"], n["template"], params, n["secret"])
+    log.info("[envio simulado] %s para %s", n["template"], n["to_address"])
+    return "simulated"
+
+
+async def _deliver(conn, n: dict) -> str:
+    """Envia uma mensagem já reservada (lease) e grava o resultado."""
+    if durable.expired(OUTBOX, n, await conn.fetchval("select now()")):
+        await durable.dead(conn, OUTBOX, n["id"], "expirada: não foi enviada em 24 h")
+        return "expirada"
+    params = n["params"] if isinstance(n["params"], dict) else json.loads(n["params"] or "{}")
+    try:
+        pid = await _dispatch(n, params)
+    except Exception as exc:   # noqa: BLE001
+        msg = f"{exc.__class__.__name__}: {str(exc)[:300]}"
+        result = await durable.fail(conn, OUTBOX, n, msg)
+        log.warning("envio %s falhou (%s): %s", n["id"], result, msg)
+        return "falhou" if result == "dead" else "nova tentativa"
+    await durable.done(conn, OUTBOX, n["id"], "status = 'sent', provider_message_id = $2, sent_at = now(), secret = null",
+                       pid)
+    return "enviada"
+
+
 async def send_notification(ctx: dict, notification_id: str) -> str:
-    """Envia uma mensagem da fila. Tenta até 5 vezes; o código é apagado do banco depois do envio ou da falha final."""
+    """Caminho rápido: envia a mensagem que acabou de entrar na fila. Falha = próxima tentativa agendada no banco."""
     s = get_settings()
     conn = await asyncpg.connect(s.database_url, statement_cache_size=0)
-    tries = ctx.get("job_try", 1)
     try:
-        n = await conn.fetchrow("select * from notification.outbox where id = $1::uuid", notification_id)
+        n = await durable.claim_one(conn, OUTBOX, notification_id)
         if n is None:
-            if tries < 3:            # a transação que gravou pode ainda não ter terminado
-                raise Retry(defer=3)
-            return "não encontrada"
-        if n["status"] != "pending":
-            return n["status"]
-        params = n["params"] if isinstance(n["params"], dict) else json.loads(n["params"] or "{}")
-        try:
-            if n["channel"] == "whatsapp":
-                pid = await _send_http(_send_whatsapp, n["to_address"], n["secret"] or "")
-            elif n["channel"] == "email":
-                pid = await _send_http(_send_email, n["to_address"], n["template"], params, n["secret"])
-            else:
-                log.info("[envio simulado] %s para %s: %s", n["template"], n["to_address"], n["secret"])
-                pid = "simulated"
-        except Exception as exc:   # noqa: BLE001
-            msg = f"{exc.__class__.__name__}: {str(exc)[:300]}"
-            if tries < 5:
-                await conn.execute("update notification.outbox set attempts = $2, error = $3 where id = $1",
-                                   n["id"], tries, msg)
-                raise Retry(defer=30 * 2 ** (tries - 1)) from exc
-            await conn.execute("""update notification.outbox set status = 'failed', attempts = $2, error = $3,
-                                    secret = null where id = $1""", n["id"], tries, msg)
-            log.warning("envio %s falhou: %s", n["id"], msg)
-            return "falhou"
-        await conn.execute("""update notification.outbox set status = 'sent', attempts = $2, provider_message_id = $3,
-                                sent_at = now(), secret = null, error = null where id = $1""", n["id"], tries, pid)
-        return "enviada"
+            st = await conn.fetchval("select status from notification.outbox where id = $1::uuid", notification_id)
+            if st is None and ctx.get("job_try", 1) < 3:
+                raise Retry(defer=3)              # a transação que gravou pode ainda não ter terminado
+            return st or "não encontrada"         # já enviada, com outro worker ou agendada: a recuperação cuida
+        return await _deliver(conn, n)
     finally:
         await conn.close()
+
+
+async def recover_notifications(ctx: dict) -> dict:
+    """Cron: envia o que ficou para trás (Redis fora, worker que caiu no meio, tentativas agendadas)."""
+    s = get_settings()
+    conn = await asyncpg.connect(s.database_url, statement_cache_size=0)
+    out: dict[str, int] = {}
+    try:
+        for n in await durable.claim_due(conn, OUTBOX, limit=50):
+            r = await _deliver(conn, n)
+            out[r] = out.get(r, 0) + 1
+    finally:
+        await conn.close()
+    return out
 
 
 async def _send_http(fn, *args) -> str:
@@ -406,10 +434,11 @@ async def shutdown(ctx: dict) -> None:
 class WorkerSettings:
     on_startup = startup
     on_shutdown = shutdown
-    functions = [ping, clickup_create_task, send_notification, daily_billing_notices, daily_verification,
+    functions = [ping, clickup_create_task, send_notification, recover_notifications, daily_billing_notices, daily_verification,
                  send_push, engagement_reminders, daily_cleanup, opportunity_wave2, reprocess_billing_webhooks]
     cron_jobs = [cron(daily_billing_notices, hour={12}, minute={0}, run_at_startup=False),   # 12h UTC = 9h em Brasília
                  cron(reprocess_billing_webhooks, minute=set(range(0, 60, 2)), run_at_startup=True),
+                 cron(recover_notifications, minute=set(range(60)), run_at_startup=True),
                  cron(daily_verification, hour={6}, minute={0}, run_at_startup=False),
                  cron(daily_cleanup, hour={6}, minute={30}, run_at_startup=False),
                  cron(engagement_reminders, minute=set(range(0, 60, 10)), run_at_startup=False)]

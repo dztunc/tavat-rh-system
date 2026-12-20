@@ -250,6 +250,7 @@ async def _ensure_customer(tenant_id: UUID, info: BillingInfo, actor: str | None
                  provider_customer_id = excluded.provider_customer_id,
                  billing_name = excluded.billing_name, cpf_cnpj = excluded.cpf_cnpj, email = excluded.email,
                  updated_at = now()""", tenant_id, gw.name, cid, info.billing_name, doc, info.email)
+        await _external_ref(conn, "customer", tenant_id, tenant_id, gw, cid)
     return cid
 
 
@@ -262,6 +263,40 @@ async def _orphan_subscription(gw: PaymentGateway, tenant_id: UUID) -> str | Non
                  and o.provider = $2 and o.external_id is not null
                  and not exists (select 1 from billing.subscriptions s where s.provider_subscription_id = o.external_id)
                order by o.created_at desc limit 1""", tenant_id, gw.name)
+
+
+async def _external_ref(conn, entity_type: str, entity_id: UUID, tenant_id: UUID, gw: PaymentGateway,
+                        external_id: str | None) -> None:
+    """Guarda o id do registro no gateway e ambiente (ADR-006). Repetir não muda nada."""
+    if not external_id:
+        return
+    await conn.execute(
+        """insert into billing.external_references (entity_type, entity_id, tenant_id, provider, environment, external_id)
+           values ($1, $2, $3, $4, $5, $6) on conflict do nothing""",
+        entity_type, entity_id, tenant_id, gw.name, gw.environment, external_id)
+
+
+async def _attempt(conn, gw: PaymentGateway, invoice_id: UUID, tenant_id: UUID, external_id: str, status_: str,
+                   amount_cents: int, billing_type: str | None, invoice_url: str | None = None,
+                   bank_slip_url: str | None = None, fresh: bool = True) -> UUID:
+    """Tentativa = a cobrança desta fatura neste gateway (ADR-006). Devolve o id."""
+    aid = await conn.fetchval(
+        """insert into billing.payment_attempts (invoice_id, tenant_id, provider, environment, external_id, status,
+             amount_cents, billing_type, invoice_url, bank_slip_url)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           on conflict (provider, external_id) do update set
+             status = excluded.status,
+             amount_cents = case when $11 then excluded.amount_cents else billing.payment_attempts.amount_cents end,
+             billing_type = case when $11 then coalesce(excluded.billing_type, billing.payment_attempts.billing_type)
+                                 else billing.payment_attempts.billing_type end,
+             invoice_url = coalesce(excluded.invoice_url, billing.payment_attempts.invoice_url),
+             bank_slip_url = coalesce(excluded.bank_slip_url, billing.payment_attempts.bank_slip_url),
+             updated_at = now()
+           returning id""",
+        invoice_id, tenant_id, gw.name, gw.environment, external_id, status_, amount_cents, billing_type, invoice_url,
+        bank_slip_url, fresh)
+    await _external_ref(conn, "payment_attempt", aid, tenant_id, gw, external_id)
+    return aid
 
 
 async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, negotiated_cents: int | None = None,
@@ -333,14 +368,17 @@ async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, ne
                 tenant_id, *args)
         await conn.execute("""update billing.provider_operations set subscription_id = $2
                               where tenant_id = $1 and external_id = $3 and subscription_id is null""", tenant_id, sid, psid)
+        await _external_ref(conn, "subscription", sid, tenant_id, gw, psid)
         if gw.is_simulated and not await conn.fetchval(
                 "select 1 from billing.invoices where subscription_id = $1 and provider = $2", sid, gw.name):
             # Sem dinheiro de verdade: cria a primeira fatura localmente para a tela e os testes terem o que mostrar.
-            await conn.execute(
+            pay_id = f"sim_pay_{secrets.token_hex(6)}"
+            inv_id = await conn.fetchval(
                 """insert into billing.invoices (tenant_id, subscription_id, provider, provider_payment_id, description,
                      amount_cents, due_date, status, billing_type)
-                   values ($1, $2, $3, $4, $5, $6, $7, 'pending', $8)""",
-                tenant_id, sid, gw.name, f"sim_pay_{secrets.token_hex(6)}", desc, value, first_due, info.billing_type)
+                   values ($1, $2, $3, $4, $5, $6, $7, 'pending', $8) returning id""",
+                tenant_id, sid, gw.name, pay_id, desc, value, first_due, info.billing_type)
+            await _attempt(conn, gw, inv_id, tenant_id, pay_id, "pending", value, info.billing_type)
         waiting = await conn.fetch(
             """update billing.webhook_events set next_attempt_at = now()
                where processed_at is null and dead_at is null and payload ->> 'subscription' = $1 returning id""", psid)
@@ -418,11 +456,14 @@ async def record_event(event_id: str, event: str, payment: dict, provider: str =
                where id = $1 and processed_at is null and dead_at is null returning true""", event_id))
 
 
-async def _resolve(conn, payment: dict):
+async def _resolve(conn, payment: dict, provider: str):
     """(tenant_id, subscription_id) da cobrança; WAITING se a assinatura está sendo criada; None se não achou."""
     psid = payment.get("subscription")
     if psid:
-        sub = await conn.fetchrow(
+        sub = await conn.fetchrow(          # referências externas (ADR-006); provider_subscription_id para o que é antigo
+            """select s.id, s.tenant_id from billing.external_references r join billing.subscriptions s on s.id = r.entity_id
+               where r.entity_type = 'subscription' and r.provider = $2 and r.external_id = $1
+               order by s.created_at desc limit 1""", psid, provider) or await conn.fetchrow(
             "select id, tenant_id from billing.subscriptions where provider_subscription_id = $1 order by created_at desc limit 1",
             psid)
         if sub:
@@ -465,7 +506,7 @@ async def process_event(event_id: str) -> str:
         payment, event = ev["payload"], ev["event"]
         gw = gateways.for_record(ev["provider"])       # o gateway que mandou o evento traduz o status
         target = gw.invoice_status(event, payment)
-        where = await _resolve(conn, payment)
+        where = await _resolve(conn, payment, ev["provider"])
         current = await conn.fetchval("select status from billing.invoices where provider_payment_id = $1", payment["id"])
         if where is None or where == WAITING:
             return WAITING                              # quem chamou agenda a próxima tentativa (run_event)
@@ -493,7 +534,7 @@ async def process_event(event_id: str) -> str:
             note = f"transição {cur} → {target} não aplicada: aguardando conciliação"
         fresh = new == target                          # evento antigo não sobrescreve valores e datas
         amount = to_cents(payment.get("value") or 0)   # o gateway manda reais; aqui vira centavos uma vez só
-        await conn.execute(
+        inv = await conn.fetchrow(
             """insert into billing.invoices (tenant_id, subscription_id, provider, provider_payment_id, description, amount_cents,
                  net_amount_cents, due_date, status, billing_type, invoice_url, bank_slip_url, paid_at)
                values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
@@ -509,11 +550,28 @@ async def process_event(event_id: str) -> str:
                  bank_slip_url = coalesce(excluded.bank_slip_url, billing.invoices.bank_slip_url),
                  paid_at = case when excluded.status = 'paid' then coalesce(billing.invoices.paid_at, excluded.paid_at)
                                 else billing.invoices.paid_at end,
-                 updated_at = now()""",
+                 updated_at = now()
+               returning id, amount_cents, paid_at""",
             tenant_id, sub_id, ev["provider"], payment["id"], payment.get("description"),
             amount, to_cents(payment.get("netValue")), date.fromisoformat(payment["dueDate"]), new,
             payment.get("billingType"), payment.get("invoiceUrl"), payment.get("bankSlipUrl"),
             date.fromisoformat(payment["paymentDate"]) if payment.get("paymentDate") else None, fresh)
+        # ADR-006: a cobrança no gateway (tentativa) e o dinheiro que entrou ou voltou (pagamento).
+        attempt_id = await _attempt(conn, gw, inv["id"], tenant_id, payment["id"], new, amount,
+                                    payment.get("billingType"), payment.get("invoiceUrl"), payment.get("bankSlipUrl"), fresh)
+        if new in ("paid", "refunded"):
+            await conn.execute(
+                """insert into billing.payments (invoice_id, attempt_id, tenant_id, kind, amount_cents, net_amount_cents,
+                     occurred_at, source_event_id)
+                   values ($1, $2, $3, 'payment', $4, $5, coalesce($6, now()), $7) on conflict do nothing""",
+                inv["id"], attempt_id, tenant_id, inv["amount_cents"], to_cents(payment.get("netValue")),
+                inv["paid_at"], event_id)
+        if new == "refunded":
+            await conn.execute(
+                """insert into billing.payments (invoice_id, attempt_id, tenant_id, kind, amount_cents, occurred_at,
+                     source_event_id)
+                   values ($1, $2, $3, 'refund', $4, now(), $5) on conflict do nothing""",
+                inv["id"], attempt_id, tenant_id, inv["amount_cents"], event_id)
         if sub_id and new != cur:
             await _subscription_effect(conn, sub_id, new, amount)
         await conn.execute(

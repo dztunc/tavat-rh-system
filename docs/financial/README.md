@@ -23,7 +23,7 @@ Eles não repetem o conteúdo das decisões, para as duas fontes não ficarem di
 | 0. Documentação | Este diretório e a carga da central | Feito |
 | 0.5. Correções críticas | RISK-FIN-R1 a R8 | R1 a R8 resolvidos (`tests/financial/test_phase05.py`, `test_dec_fin_b.py`). R2 pela DEC-FIN-B: mudança de plano pendente até o pagamento |
 | 1. Desacoplamento | Contratos (`Protocol`), AsaasAdapter, FakeGateway, Registry e Router | Feito (`app/financial/`, `tests/financial/test_phase1_gateways.py`) |
-| 2. Consistência | Fatura, pagamento e tentativa separados, referências externas, centavos, inbox, outbox e recuperação | Em andamento: recuperação (`app/durable.py`), webhook assíncrono e centavos (entrega 1) feitos (`tests/financial/test_phase2_*.py`). Falta: fatura, pagamento e tentativa separados, e referências externas |
+| 2. Consistência | Fatura, pagamento e tentativa separados, referências externas, centavos, inbox, outbox e recuperação | Feito, em modo expand (`tests/financial/test_phase2_*.py`): recuperação (`app/durable.py`), webhook assíncrono, centavos (entrega 1), fatura, tentativa e pagamento separados e referências externas. Fica para a limpeza (contract): tirar as colunas em reais e as `provider_*` quando ninguém mais as ler |
 | 3. Segurança e governança | Roles com privilégio mínimo, grants, ledger, conciliação, estornos e disputas, homologação | — |
 | 4. Evolução comercial | Preços e políticas versionados, portal financeiro, nota fiscal, Pix Automático | — |
 | 5. Marketplace | Subcontas, split e repasse homologados | — |

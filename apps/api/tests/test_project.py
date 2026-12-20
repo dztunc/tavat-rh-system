@@ -34,8 +34,12 @@ async def test_central_carga_inicial_e_acesso(client, h):
     codes = {r["code"] for r in rows}
     assert {"DEC-FIN-B", "RISK-FIN-R1", "ADR-007", "NOTE-FIN-V31"} <= codes
     assert rows[0]["status"] in ("open", "in_progress")                      # pendências primeiro
+    # O filtro traz só o que pediu. Pode vir vazio: as decisões abertas mudam conforme o projeto anda.
     pend = (await client.get("/admin/project/items?kind=decision&status=open", headers=h("tavat"))).json()
-    assert pend and all(r["kind"] == "decision" and r["status"] == "open" for r in pend)
+    assert all(r["kind"] == "decision" and r["status"] == "open" for r in pend)
+    assert {r["code"] for r in pend} == {r["code"] for r in rows if r["kind"] == "decision" and r["status"] == "open"}
+    risks = (await client.get("/admin/project/items?kind=risk&status=open", headers=h("tavat"))).json()
+    assert risks and all(r["kind"] == "risk" and r["status"] == "open" for r in risks)
     b = next(r for r in rows if r["code"] == "DEC-FIN-B")
     assert any(o["recommended"] for o in b["options"])
     detail = (await client.get(f"/admin/project/items/{b['id']}", headers=h("tavat"))).json()

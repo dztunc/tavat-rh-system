@@ -19,7 +19,9 @@ obrigatórios são válidos.
 ## 2. Gerar a chave de API
 
 1. No painel do sandbox, entre como **administrador**.
-2. Vá em **Integrações → Chaves de API → Gerar chave**. A chave só pode ser criada pela interface web, não pelo app.
+2. Abra o menu do usuário (canto superior direito) → **Integrações** → aba **Chaves de API** → **Gerar chave de API**
+   (direto: https://sandbox.asaas.com/customerApiAccessToken/index). A chave só pode ser criada pela interface web,
+   não pelo app.
 3. A chave aparece **uma vez só**. Copie direto para o `.env` (passo 3) e para o gerenciador de senhas.
 4. Nunca coloque a chave no código, em print, em chat ou em issue.
 
@@ -50,7 +52,8 @@ temporário da Cloudflare:
 cloudflared tunnel --url http://localhost:8090
 ```
 
-Ele mostra um endereço `https://<algo>.trycloudflare.com`. No painel do sandbox, em **Integrações → Webhooks**:
+Ele mostra um endereço `https://<algo>.trycloudflare.com`. No painel do sandbox, em menu do usuário → **Integrações** → aba **Webhooks** → **+ Adicionar Webhook**
+(direto: https://sandbox.asaas.com/customerConfigIntegrations/webhooks):
 
 | Campo | Valor |
 |---|---|

@@ -26,7 +26,9 @@ owner: time de Marketplace
 
 ## Vagas a partir das lacunas
 
-Na escala, **Abrir vagas para as lacunas** cria **uma vaga por dia futuro com déficit**:
+Na escala, **Publicar lacunas no marketplace** leva os dados das lacunas para o marketplace sem redigitar e cria
+**uma vaga por dia futuro com turnos sem cobertura**. É uma facilitação opcional: a escala e o marketplace são
+produtos separados.
 
 - título com o serviço e o dia, por exemplo "Vendas e varejo · sábado 06/03" (nunca o nome da equipe: a vaga é uma
   demanda pontual, não um posto da equipe);

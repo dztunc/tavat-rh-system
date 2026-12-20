@@ -25,7 +25,7 @@ Para cada equipe (função) da unidade, a Tavat calcula:
 |---|---|
 | **Simples** | Todos folgam no mesmo dia, além dos dias em que a loja fecha. Fácil de entender, cobre pouco. |
 | **Revezamento** | O motor espalha as folgas para cobrir mais dias. Você pode indicar dias preferidos para as lacunas. |
-| **Coberto** | O revezamento mais vagas no marketplace para fechar as lacunas, com custo estimado (diárias + 15%). |
+| **Custo das lacunas** | Quantos turnos ficam sem cobertura no revezamento e quanto custariam se resolvidos com trabalhos pontuais (valor + 15%), como referência. |
 
 ## O que você informa
 
@@ -68,7 +68,9 @@ A validação é uma ajuda para a decisão, não um parecer jurídico. Convenç�
 
 - **Remanejamento interno**: alguém de outra equipe com a mesma função, que já trabalha naquele dia, cobre a
   lacuna, desde que a equipe de origem continue acima do mínimo.
-- **Marketplace**: abre uma vaga "{equipe} · cobertura 5x2" (precisa de área e diária na equipe e data futura).
+- **Marketplace**: abre uma vaga com o serviço e o dia, por exemplo "Vendas e varejo · sábado 06/03" (precisa de
+  área e diária na equipe e data futura). Lacunas que se repetem toda semana pedem alguém na equipe: os
+  [limites do marketplace](/docs/marketplace/regras) bloqueiam o mesmo profissional depois de algumas semanas.
 - **Deixar em aberto**.
 
 Nada é publicado automaticamente: revise os rascunhos em **Escalas**.

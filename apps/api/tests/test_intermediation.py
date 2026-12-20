@@ -24,11 +24,11 @@ async def paula_area() -> int:
             "select area_id from professionals.profile_areas where user_id = $1::uuid order by area_id limit 1", PAULA)
 
 
-async def open_opp(client, h, area, day, rate=150, **extra) -> str:
+async def open_opp(client, h, area, day, rate=150, start="10:00", end="16:00", **extra) -> str:
     """Vaga de aceite imediato já na onda aberta (todos os compatíveis podem aceitar)."""
     r = await client.post(f"/tenants/{TENANT_A}/opportunities", headers=h("rh_a"), json={
-        "title": "Teste intermediação", "area_id": area, "work_date": str(day), "start_time": "10:00",
-        "end_time": "16:00", "daily_rate": rate, "city": "Goiânia", "state": "GO", **extra})
+        "title": "Teste intermediação", "area_id": area, "work_date": str(day), "start_time": start,
+        "end_time": end, "daily_rate": rate, "city": "Goiânia", "state": "GO", **extra})
     assert r.status_code == 201, r.text
     oid = r.json()["id"]
     async with db.system_tx() as conn:
@@ -46,45 +46,77 @@ async def cleanup(created: list[str]) -> None:
             await conn.execute("delete from notification.inbox where data ->> 'opportunity_id' = $1", o)
         await conn.execute("delete from notification.inbox where kind = 'recurrence_near_limit'")
         await conn.execute("delete from notification.sent_once where key like 'recurrence:%'")
-        await conn.execute("update marketplace.rules set max_jobs_month = 8, max_consecutive_weeks = 3, warn_before = 2")
+        await conn.execute(DEFAULT_RULES)
+
+
+DEFAULT_RULES = ("update marketplace.rules set max_jobs_week = 2, max_jobs_30d = 6, max_jobs_90d = 18, "
+                 "max_consecutive_weeks = 3, max_same_slot_streak = 3, warn_ratio = 0.80")
 
 
 def next_weekday(start: date, weekday: int) -> date:
     return start + timedelta(days=(weekday - start.weekday()) % 7)
 
 
-async def test_limite_de_recorrencia(client, h):
+async def set_rules(**values) -> None:
+    sets = ", ".join(f"{k} = {int(v)}" for k, v in values.items())
+    async with db.system_tx() as conn:
+        await conn.execute(f"update marketplace.rules set {sets}")
+
+
+async def accept(client, h, opp):
+    return await client.post(f"/opportunities/{opp}/accept", headers=h("pro"))
+
+
+async def test_limites_de_recorrencia(client, h):
+    """As cinco janelas do anexo 2.2: semana, mesmo dia e horário, semanas seguidas, 30 dias e 90 dias."""
     area = await paula_area()
     base = next_weekday(date(2027, 3, 1), 0)          # uma segunda-feira sem trabalhos de Paula com a empresa A
     created: list[str] = []
+
+    async def opp(day_offset, start="10:00", end="16:00"):
+        oid = await open_opp(client, h, area, base + timedelta(days=day_offset), start=start, end=end)
+        created.append(oid)
+        return oid
+
     try:
-        async with db.system_tx() as conn:
-            await conn.execute("update marketplace.rules set max_jobs_month = 2, max_consecutive_weeks = 52")
-        for i in range(3):
-            created.append(await open_opp(client, h, area, base + timedelta(days=i)))
-        assert (await client.post(f"/opportunities/{created[0]}/accept", headers=h("pro"))).status_code == 201
-        assert (await client.post(f"/opportunities/{created[1]}/accept", headers=h("pro"))).status_code == 201
-        r = await client.post(f"/opportunities/{created[2]}/accept", headers=h("pro"))
-        assert r.status_code == 409 and "eventual" in r.json()["detail"], r.text
-        # a vaga bloqueada some do feed e do ranking, e a empresa recebeu o aviso de que ela está perto do limite
+        # 1. semana (padrão: 2 por semana)
+        assert (await accept(client, h, await opp(0))).status_code == 201
+        assert (await accept(client, h, await opp(1))).status_code == 201
+        blocked = await opp(2)
+        r = await accept(client, h, blocked)
+        assert r.status_code == 409 and "por semana" in r.json()["detail"], r.text
+        # a vaga bloqueada some do feed e do ranking; a empresa foi avisada (2 de 2 na semana = 100%)
         feed = (await client.get("/me/opportunities", headers=h("pro"))).json()
-        assert all(f["opportunity_id"] != created[2] for f in feed)
+        assert all(f["opportunity_id"] != blocked for f in feed)
         async with db.system_tx() as conn:
             ranked = await conn.fetch("select professional_id from matching.rank_candidates($1::uuid, 300, false)",
-                                      created[2])
+                                      blocked)
             assert all(str(x["professional_id"]) != PAULA for x in ranked)
             assert await conn.fetchval("select count(*) from notification.inbox where kind = 'recurrence_near_limit' "
                                        "and tenant_id = $1::uuid", TENANT_A) >= 1
 
-        # semanas seguidas: com limite de 1 semana, a semana seguinte bloqueia e a outra depois do intervalo libera
-        async with db.system_tx() as conn:
-            await conn.execute("update marketplace.rules set max_jobs_month = 31, max_consecutive_weeks = 1")
-        next_week = await open_opp(client, h, area, base + timedelta(days=7))
-        after_gap = await open_opp(client, h, area, base + timedelta(days=14))
-        created += [next_week, after_gap]
-        r = await client.post(f"/opportunities/{next_week}/accept", headers=h("pro"))
+        # 2. mesmo dia e horário: com limite 1, a segunda-feira seguinte às 10:00 bloqueia; às 12:00 passa
+        await set_rules(max_jobs_week=7, max_jobs_30d=30, max_jobs_90d=90, max_consecutive_weeks=52,
+                        max_same_slot_streak=1)
+        r = await accept(client, h, await opp(7))
+        assert r.status_code == 409 and "mesmo dia e horário" in r.json()["detail"], r.text
+        assert (await accept(client, h, await opp(7, "12:00", "17:00"))).status_code == 201
+
+        # 3. semanas seguidas: já há trabalho nesta semana e na seguinte; com limite 2, a terceira bloqueia
+        await set_rules(max_same_slot_streak=52, max_consecutive_weeks=2)
+        r = await accept(client, h, await opp(15))
         assert r.status_code == 409 and "semanas seguidas" in r.json()["detail"], r.text
-        assert (await client.post(f"/opportunities/{after_gap}/accept", headers=h("pro"))).status_code == 201
+        assert (await accept(client, h, await opp(22))).status_code == 201     # depois de uma semana de pausa
+
+        # 4. 30 dias: 4 trabalhos na janela (dias 0, 1, 7 e 22); com limite 4, o quinto bloqueia
+        await set_rules(max_consecutive_weeks=52, max_jobs_30d=4)
+        r = await accept(client, h, await opp(23))
+        assert r.status_code == 409 and "30 dias" in r.json()["detail"], r.text
+
+        # 5. 90 dias: com limite 4 e 30 dias liberado, o mesmo trabalho bloqueia pela janela longa
+        await set_rules(max_jobs_30d=30, max_jobs_90d=4)
+        r = await accept(client, h, await opp(60))
+        assert r.status_code == 409 and "90 dias" in r.json()["detail"], r.text
     finally:
         await cleanup(created)
 

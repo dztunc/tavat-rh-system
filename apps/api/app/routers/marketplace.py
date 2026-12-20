@@ -8,12 +8,14 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
+from .. import inbox
 from ..auth import current_claims
 from ..billing import require_plan
-from ..db import user_tx
+from ..db import system_tx, user_tx
 from ..scheduling.service import fmt_time
 
 router = APIRouter(tags=["marketplace"])
+NEW_JOB_PUSH_LIMIT = 30   # vaga nova avisa os mais compatíveis; o aceite imediato (próxima parte) troca isto por ondas
 
 
 def _rows(rows) -> list[dict]:
@@ -156,7 +158,9 @@ class ApplyIn(BaseModel):
 @router.post("/opportunities/{opportunity_id}/apply", status_code=201)
 async def apply(opportunity_id: UUID, body: ApplyIn, claims: dict = Depends(current_claims)):
     async with user_tx(claims) as conn:
-        tenant = await conn.fetchval("select tenant_id from marketplace.opportunities where id = $1", opportunity_id)
+        o = await conn.fetchrow("select tenant_id, title, team_id, branch_id, work_date from marketplace.opportunities "
+                                "where id = $1", opportunity_id)
+        tenant = o["tenant_id"] if o else None
         if tenant is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Vaga não encontrada ou indisponível para você")
         try:
@@ -169,6 +173,13 @@ async def apply(opportunity_id: UUID, body: ApplyIn, claims: dict = Depends(curr
             raise HTTPException(status.HTTP_409_CONFLICT, exc.args[0] if exc.args else "Candidatura não permitida") from exc
         except asyncpg.InsufficientPrivilegeError as exc:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Ative seu perfil profissional para se candidatar") from exc
+    async with system_tx() as conn:
+        who = await conn.fetchval("select matching.display_name($1::uuid)", claims["sub"])
+        await inbox.add(await inbox.company_staff(conn, tenant, team_id=o["team_id"], branch_id=o["branch_id"]),
+                        kind="application_new", tenant_id=tenant, path="/vagas", conn=conn,
+                        title=f"Nova candidatura: {o['title']}",
+                        body=f"{who} se candidatou para {o['work_date'].strftime('%d/%m')}. Veja o perfil e decida.",
+                        data={"opportunity_id": str(opportunity_id), "application_id": str(aid)})
     return {"id": str(aid)}
 
 
@@ -203,6 +214,17 @@ async def professional_action(engagement_id: UUID, body: ProActionIn, claims: di
                                 engagement_id, body.action, body.rating, body.comment)
         except (asyncpg.CheckViolationError, asyncpg.NoDataFoundError, asyncpg.UniqueViolationError) as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, "Ação não permitida agora") from exc
+    if body.action in ("check_in", "check_out"):
+        async with system_tx() as conn:
+            g = await conn.fetchrow(
+                """select g.tenant_id, o.title, o.team_id, o.branch_id, matching.display_name(g.professional_id) as who
+                   from engagements.engagements g join marketplace.opportunities o on o.id = g.opportunity_id
+                   where g.id = $1""", engagement_id)
+            verb = "chegou e fez o check-in" if body.action == "check_in" else "encerrou o turno"
+            await inbox.add(await inbox.company_staff(conn, g["tenant_id"], team_id=g["team_id"], branch_id=g["branch_id"]),
+                            kind=f"engagement_{body.action}", tenant_id=g["tenant_id"], path="/vagas", conn=conn,
+                            title=f"{g['who']} {verb}", body=g["title"],
+                            data={"engagement_id": str(engagement_id)})
     return {"ok": True}
 
 
@@ -267,7 +289,17 @@ async def post_opportunity(tenant_id: UUID, body: OpportunityIn, claims: dict = 
         await _staff_with_plan(conn, tenant_id)
         oid = await create_opportunity(conn, tenant_id, body, claims["sub"])
         n = await conn.fetchval("select count(*) from matching.candidates($1, 500)", oid)
-    return {"id": str(oid), "compatible_professionals": n}
+        top = await conn.fetch("select professional_id from matching.candidates($1, $2)", oid, NEW_JOB_PUSH_LIMIT)
+        company = await conn.fetchval(
+            """select coalesce((select trade_name from organization.companies where tenant_id = $1 order by created_at
+                                limit 1), (select name from platform.tenants where id = $1))""", tenant_id)
+    await inbox.add([r["professional_id"] for r in top], kind="opportunity_new", tenant_id=tenant_id, path="/",
+                    title=f"Vaga perto de você: {body.title}",
+                    body=f"{company} · {body.work_date.strftime('%d/%m')} das {body.start_time.strftime('%H:%M')} às "
+                         f"{body.end_time.strftime('%H:%M')} · diária R$ {body.daily_rate:,.2f}".replace(",", "X")
+                         .replace(".", ",").replace("X", "."),
+                    data={"opportunity_id": str(oid)})
+    return {"id": str(oid), "compatible_professionals": n, "notified": len(top)}
 
 
 @router.get("/tenants/{tenant_id}/opportunities/{opportunity_id}")
@@ -315,6 +347,11 @@ async def decide(tenant_id: UUID, application_id: UUID, body: DecisionIn, claims
         if body.decision == "reject":
             await conn.execute("update marketplace.applications set status = 'rejected', decided_at = now() where id = $1",
                                application_id)
+            title = await conn.fetchval("select title from marketplace.opportunities where id = $1", a["opportunity_id"])
+        if body.decision == "reject":
+            await inbox.add([a["professional_id"]], kind="application_rejected", tenant_id=tenant_id, path="/",
+                            title=f"Vaga preenchida: {title}",
+                            body="A empresa escolheu outra pessoa desta vez. Continue de olho nas vagas perto de você.")
             return {"ok": True}
         if a["opp_status"] != "open":
             raise HTTPException(status.HTTP_409_CONFLICT, "A vaga não está mais aberta")
@@ -331,6 +368,14 @@ async def decide(tenant_id: UUID, application_id: UUID, body: DecisionIn, claims
             tenant_id, a["opportunity_id"], application_id, a["professional_id"], a["daily_rate"])
         if hired + 1 >= a["slots"]:
             await conn.execute("update marketplace.opportunities set status = 'filled' where id = $1", a["opportunity_id"])
+        o = await conn.fetchrow("select title, work_date, start_time, city from marketplace.opportunities where id = $1",
+                                a["opportunity_id"])
+    async with system_tx() as c:
+        from ..notify import notify_user
+        await notify_user(c, a["professional_id"], template="engagement_confirmed", tenant_id=tenant_id, path="/",
+                          subject=f"Você foi escolhido: {o['title']}", cta="Ver o trabalho", mandatory=False,
+                          body=f"Trabalho confirmado para {o['work_date'].strftime('%d/%m')} às "
+                               f"{o['start_time'].strftime('%H:%M')} em {o['city']}. O endereço completo está no app.")
     return {"ok": True, "engagement_id": str(eid)}
 
 
@@ -370,6 +415,21 @@ async def engagement_action(tenant_id: UUID, engagement_id: UUID, body: Engageme
         if body.action == "cancel":
             await conn.execute("update marketplace.opportunities set status = 'open' where id = $1 and status = 'filled'",
                                g["opportunity_id"])
+        title = await conn.fetchval("select title from marketplace.opportunities where id = $1", g["opportunity_id"])
+    msg = {"cancel": ("engagement_cancelled", f"Trabalho cancelado: {title}",
+                      "A empresa cancelou este trabalho. Ele saiu da sua agenda."),
+           "no_show": ("engagement_no_show", f"Falta registrada: {title}",
+                       "A empresa registrou que você não compareceu. Se não for verdade, fale com o suporte."),
+           "complete": ("engagement_completed", f"Trabalho concluído: {title}",
+                        "Conte como foi: avalie a empresa no app.")}[body.action]
+    async with system_tx() as c:
+        if body.action == "cancel":
+            from ..notify import notify_user
+            await notify_user(c, g["professional_id"], template=msg[0], subject=msg[1], body=msg[2], cta="Abrir a Tavat",
+                              path="/", tenant_id=tenant_id, mandatory=False)
+        else:
+            await inbox.add([g["professional_id"]], kind=msg[0], title=msg[1], body=msg[2], path="/",
+                            tenant_id=tenant_id, conn=c)
     return {"ok": True}
 
 

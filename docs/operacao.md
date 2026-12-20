@@ -99,6 +99,7 @@ select id, event, error, received_at from billing.webhook_events where error is 
 | Meta Cloud API | códigos por WhatsApp | `WHATSAPP_*`. Modelo de autenticação `tavat_codigo` aprovado, com botão "copiar código". | envio simulado |
 | Resend | e-mails (códigos e avisos) | `RESEND_API_KEY`, domínio tavat.com.br verificado (SPF e DKIM na Cloudflare) | envio simulado |
 | Sentry | alertas de erro | `SENTRY_DSN` | desligado |
+| Web Push (VAPID) | notificações no celular e no navegador, sem fornecedor | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Gere o par uma vez por ambiente com `docker compose run --rm api python -m app.vapid`. Não troque depois: todos teriam de ativar de novo. | push simulado (log do worker); o sino funciona |
 | BrasilAPI | consulta de CNPJ e quadro de sócios na verificação da empresa | `CNPJ_LOOKUP=brasilapi` (gratuita, sem chave) | `simulated` só em testes |
 | KYC (idwall, unico, CAF) | análise automática de documento e selfie | `KYC_PROVIDER` (hoje `manual`: fila do backoffice) | análise manual |
 

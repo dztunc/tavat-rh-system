@@ -8,6 +8,7 @@ import { TwoFactorPanel } from "./account";
 import { Icon, initials, Kpi, PageHead, Panel, Shell, type NavGroup } from "./shell";
 import { Alert, brl, errMsg, fmtDate, Modal, useApi } from "./ui";
 import { AdminDocTypes, AdminVerification } from "./verification";
+import { NotificationBell } from "./notifications";
 
 type Overview = { tenants: number; active_tenants: number; employees: number; professionals: number;
   active_professionals: number; pending_signups: number; open_opportunities: number; engagements_30d: number;
@@ -97,7 +98,8 @@ export function AdminApp({ page, role, userName, spaces, spaceKey, onSpace, onLo
       user={{ name: userName, role: me.data.role_label ?? ROLE_NAME[role] ?? role }} spaces={spaces} spaceKey={spaceKey} onSpace={onSpace}
       onLogout={onLogout} searchPlaceholder="Buscar empresa…"
       onSearch={(q) => router.push(q ? `/admin/empresas?q=${encodeURIComponent(q)}` : "/admin/empresas")}
-      side={<AdminAssistant userName={userName} />} sideLabel="Assistente">
+      side={<AdminAssistant userName={userName} />} sideLabel="Assistente"
+      actions={<NotificationBell onNavigate={(p) => router.push(p.startsWith("/admin") ? p : "/admin/visao-geral")} />}>
       {slug === "visao-geral" && <AdminOverview userName={userName} ov={ov.data} />}
       {slug === "empresas" && <><PageHead eyebrow="CLIENTES" title="Empresas" desc="Assinaturas, uso e status de cada empresa." /><AdminTenants /></>}
       {slug === "cadastros" && <><PageHead eyebrow="CLIENTES" title="Cadastros" desc="Quem se cadastrou pela landing e ainda não fez o primeiro acesso." /><AdminSignups /></>}

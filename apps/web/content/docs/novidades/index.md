@@ -7,6 +7,12 @@ updated: 2026-12-20
 owner: time de Produto
 ---
 
+## 20/12 · Todos · Sino de avisos e notificações no celular
+
+Avisos no app (sino) e no celular, sem instalar nada: vaga nova perto de você, candidatura, escolha, cancelamento,
+check-in, escala publicada e lembretes 24 h e 2 h antes do trabalho. Silêncio à noite nas preferências. Veja
+[Avisos](/docs/comecar/avisos).
+
 ## 20/12 · Marketplace · Verificação de empresas e profissionais
 
 Empresas consultam o CNPJ na Receita, confirmam o vínculo com o quadro de sócios e enviam os documentos. Profissionais

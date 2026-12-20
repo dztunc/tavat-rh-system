@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     cnpj_lookup: str = "brasilapi"
     kyc_provider: str = "manual"
     verification_retention_days: int = 180     # depois da decisão, as imagens são apagadas (fica o resultado)
+    # Push (Web Push com VAPID, sem fornecedor). Gere o par com `python -m app.vapid`. Vazio = push simulado (só log).
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    vapid_subject: str = "mailto:suporte@tavat.com.br"
     # Alertas de erro (opcional). Vazio = desligado.
     sentry_dsn: str = ""
 

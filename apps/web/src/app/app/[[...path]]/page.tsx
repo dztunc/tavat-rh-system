@@ -12,6 +12,7 @@ import { MySchedule, SchedulesPanel } from "@/components/schedules";
 import { PendingTerms, SecurityModal, type PendingLegal } from "@/components/account";
 import { BillingPanel, EmployeeEditModal, MembersPanel } from "@/components/company-admin";
 import { Tabs } from "@/components/ui";
+import { NotificationBell } from "@/components/notifications";
 import { CompanyVerification, CompanyVerifiedNotice } from "@/components/verification";
 
 type Membership = { tenant_id: string; tenant_name: string; slug: string; role: Role };
@@ -126,13 +127,14 @@ export default function Home() {
             <b>{me.profile.full_name}</b>
             {maskCpf(me.profile.cpf)}
           </div>
+          <NotificationBell />
           <button className="btn ghost sm" onClick={() => setSecurity(true)}>Segurança</button>
           <button className="btn ghost sm" onClick={logout}>Sair</button>
         </div>
       </header>
       {security && <SecurityModal onClose={() => setSecurity(false)} />}
       <main className={space.kind === "pro" ? "wrap pro-wrap" : "wrap"}>
-        {space.kind === "pro" ? <ProfessionalApp name={me.profile.full_name} />
+        {space.kind === "pro" ? <ProfessionalApp name={me.profile.full_name} start={path[0]} />
           : <CompanyView key={space.key} role={space.membership!.role} tenantId={space.membership!.tenant_id} start={path[0]} />}
       </main>
     </>

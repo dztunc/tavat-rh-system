@@ -504,3 +504,25 @@ img.v-file { min-height: 0; }
 .v-pro h3 { font: 700 16px "Plus Jakarta Sans", Inter, sans-serif; }
 .linkbtn { border: 0; background: none; padding: 0; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
 .form { display: flex; flex-direction: column; gap: 12px; }
+
+/* ---------------------------------------------------------------- fase 2: sino de avisos */
+.bell { position: relative; }
+.bell-btn { position: relative; width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--line); background: #fff; color: var(--ink); display: grid; place-items: center; cursor: pointer; }
+.bell.dark .bell-btn { background: #1b2638; border-color: #2b3647; color: #fff; }
+.bell-n { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: #e5484d; color: #fff; font: 700 11px/18px Inter, sans-serif; text-align: center; }
+.bell-pop { position: absolute; right: 0; top: calc(100% + 8px); z-index: 60; width: min(380px, calc(100vw - 24px)); background: #fff; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 32px rgba(15, 23, 42, .16); display: flex; flex-direction: column; max-height: min(560px, 80vh); }
+.bell-h, .bell-f { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; }
+.bell-h { border-bottom: 1px solid var(--line); }
+.bell-f { border-top: 1px solid var(--line); }
+.bell-push { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; background: #f0f8ff; border-bottom: 1px solid var(--line); font-size: 13px; }
+.bell-push span { flex: 1; min-width: 160px; }
+.bell-push small { flex-basis: 100%; color: #b42318; }
+.bell-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
+.bell-list button { width: 100%; text-align: left; border: 0; background: none; padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; cursor: pointer; font: inherit; border-bottom: 1px solid #f1f4f8; }
+.bell-list button:hover { background: #f6f8fb; }
+.bell-list button.new { background: #f0f8ff; }
+.bell-list button.new b::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 99px; background: #03A0FF; margin-right: 6px; vertical-align: middle; }
+.bell-list b { font-size: 13.5px; }
+.bell-list span { font-size: 13px; color: #44505e; }
+.bell-list small { font-size: 11.5px; color: var(--mut); }
+.bell-empty { padding: 18px 14px; color: var(--mut); font-size: 13px; text-align: center; }

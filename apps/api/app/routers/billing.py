@@ -32,6 +32,7 @@ from ..queue import enqueue
 from ..financial.adapters.gateways import registry
 from ..financial.adapters.gateways import router as gateways
 from ..financial.errors import GatewayError, GatewayUnavailable
+from ..financial.money import to_cents, to_reais
 from ..financial.ports import PaymentGateway
 
 log = logging.getLogger("tavat.billing")
@@ -52,20 +53,17 @@ ALLOWED: dict[str | None, set[str]] = {
 }
 
 
-def _f(v):
-    return float(v) if v is not None else None
-
-
 async def _require_billing(conn, tenant_id: UUID) -> None:
     if not await conn.fetchval("select identity.has_role($1, $2)", tenant_id, BILLING_ROLES):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Só o admin ou o financeiro da empresa veem a assinatura")
 
 
-def monthly_value(plan, seats: int, negotiated: float | None = None) -> float:
-    price = negotiated if negotiated is not None else plan["price_per_employee"]
+def monthly_value_cents(plan, seats: int, negotiated_cents: int | None = None) -> int:
+    """Mensalidade em centavos: colaboradores × preço (negociado ou do plano), com o mínimo do plano (ADR-005)."""
+    price = negotiated_cents if negotiated_cents is not None else plan["price_per_employee_cents"]
     if price is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Plano sem preço: fale com a Tavat")
-    return round(max(float(plan["min_monthly"] or 0), seats * float(price)), 2)
+    return max(plan["min_monthly_cents"] or 0, seats * price)
 
 
 @router.get("/tenants/{tenant_id}/billing")
@@ -74,40 +72,44 @@ async def overview(tenant_id: UUID, claims: dict = Depends(current_claims)) -> d
         await _require_billing(conn, tenant_id)
         ent = await entitlements(conn, tenant_id)
         sub = await conn.fetchrow(
-            """select s.id, s.plan_id, s.status, s.seats, s.price_per_employee, s.ends_at, s.billing_type,
-                      s.monthly_value, s.next_due_date, s.past_due_since, s.provider,
+            """select s.id, s.plan_id, s.status, s.seats, s.price_per_employee_cents, s.ends_at, s.billing_type,
+                      s.monthly_value_cents, s.next_due_date, s.past_due_since, s.provider,
                       -- relógio do banco, o mesmo que decide o bloqueio em billing.entitlements()
                       greatest(0, ceil(extract(epoch from (s.grace_until - now())) / 86400))::int as grace_left,
-                      s.pending_plan_id, pp.name as pending_plan_name, s.pending_seats, s.pending_monthly_value,
+                      s.pending_plan_id, pp.name as pending_plan_name, s.pending_seats, s.pending_monthly_value_cents,
                       s.pending_since
                from billing.subscriptions s left join billing.plans pp on pp.id = s.pending_plan_id
                where s.tenant_id = $1 and s.status <> 'cancelled'""", tenant_id)
         customer = await conn.fetchrow(
             "select billing_name, cpf_cnpj, email from billing.customers where tenant_id = $1", tenant_id)
         invoices = await conn.fetch(
-            """select id, description, amount, due_date, status, billing_type, invoice_url, bank_slip_url, paid_at,
+            """select id, description, amount_cents, due_date, status, billing_type, invoice_url, bank_slip_url, paid_at,
                       fiscal_invoice_url from billing.invoices where tenant_id = $1 order by due_date desc limit 24""",
             tenant_id)
         plans = await conn.fetch(
-            """select id, name, description, price_per_employee, min_monthly, features from billing.plans
+            """select id, name, description, price_per_employee_cents, min_monthly_cents, features from billing.plans
                where active and public and kind = 'paid' and not contact_sales order by sort, name""")
         cnpj = await conn.fetchval(
             "select cnpj from organization.companies where tenant_id = $1 order by created_at limit 1", tenant_id)
     grace_left = sub["grace_left"] if sub and sub["status"] == "past_due" else None
-    hidden = {"grace_left", "pending_plan_id", "pending_plan_name", "pending_seats", "pending_monthly_value", "pending_since"}
+    # Centavos por dentro; o JSON do frontend continua em reais, com os mesmos nomes (ADR-005).
+    hidden = {"grace_left", "pending_plan_id", "pending_plan_name", "pending_seats", "pending_monthly_value_cents",
+              "pending_since", "price_per_employee_cents", "monthly_value_cents"}
     pending = sub and sub["pending_plan_id"] and {
         "plan_id": sub["pending_plan_id"], "plan_name": sub["pending_plan_name"], "seats": sub["pending_seats"],
-        "monthly_value": _f(sub["pending_monthly_value"]), "since": sub["pending_since"]}
+        "monthly_value": to_reais(sub["pending_monthly_value_cents"]), "since": sub["pending_since"]}
     return {
         "entitlements": ent,
         "subscription": sub and {**{k: v for k, v in dict(sub).items() if k not in hidden},
-                                 "price_per_employee": _f(sub["price_per_employee"]),
-                                 "monthly_value": _f(sub["monthly_value"]),
+                                 "price_per_employee": to_reais(sub["price_per_employee_cents"]),
+                                 "monthly_value": to_reais(sub["monthly_value_cents"]),
                                  "pending_change": pending or None},   # DEC-FIN-B: aguardando o pagamento
         "customer": dict(customer) if customer else {"billing_name": None, "cpf_cnpj": cnpj, "email": None},
-        "invoices": [{**dict(i), "amount": _f(i["amount"])} for i in invoices],
-        "plans": [{**dict(p), "price_per_employee": _f(p["price_per_employee"]), "min_monthly": _f(p["min_monthly"])}
-                  for p in plans],
+        "invoices": [{**{k: v for k, v in dict(i).items() if k != "amount_cents"}, "amount": to_reais(i["amount_cents"])}
+                     for i in invoices],
+        "plans": [{**{k: v for k, v in dict(p).items() if not k.endswith("_cents")},
+                   "price_per_employee": to_reais(p["price_per_employee_cents"]),
+                   "min_monthly": to_reais(p["min_monthly_cents"])} for p in plans],
         "grace_days_left": grace_left,
         "provider": gateways.current().name,
     }
@@ -262,17 +264,17 @@ async def _orphan_subscription(gw: PaymentGateway, tenant_id: UUID) -> str | Non
                order by o.created_at desc limit 1""", tenant_id, gw.name)
 
 
-async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, negotiated: float | None = None,
+async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, negotiated_cents: int | None = None,
                         actor: str | None = None) -> dict:
     """Liga a assinatura paga ao gateway configurado: cria ou atualiza o cliente e a assinatura recorrente mensal.
 
     Nenhuma chamada ao gateway acontece dentro de transação do banco."""
     gw = gateways.current()
-    value = monthly_value(plan, seats, negotiated)
+    value = monthly_value_cents(plan, seats, negotiated_cents)
     customer_id = await _ensure_customer(tenant_id, info, actor)
     desc = f"Tavat {plan['name']} · {seats} colaboradores"
     first_due = date.today() + timedelta(days=3)
-    values = {"value": value, "billing_type": info.billing_type, "description": desc}
+    values = {"value_cents": value, "billing_type": info.billing_type, "description": desc}
     async with system_tx() as conn:
         sub = await conn.fetchrow(
             """select id, provider, provider_subscription_id from billing.subscriptions
@@ -292,13 +294,13 @@ async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, ne
         psid = existing
         await _gateway_op(gw, tenant_id, "update_subscription", psid, actor=actor, request=values,
                           subscription_id=sub["id"],
-                          call=lambda: gw.update_subscription(psid, value=value, billing_type=info.billing_type,
+                          call=lambda: gw.update_subscription(psid, value_cents=value, billing_type=info.billing_type,
                                                               description=desc))
     else:
         psid = await _reconcile(gw, tenant_id, "create_subscription") or await _orphan_subscription(gw, tenant_id)
         if psid:                                      # adotada: alinha valores com o que foi contratado agora
             await _gateway_op(gw, tenant_id, "update_subscription", psid, actor=actor, request=values,
-                              call=lambda: gw.update_subscription(psid, value=value, billing_type=info.billing_type,
+                              call=lambda: gw.update_subscription(psid, value_cents=value, billing_type=info.billing_type,
                                                                   description=desc))
         else:
             op_id = uuid4()
@@ -306,26 +308,27 @@ async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, ne
             psid = await _gateway_op(
                 gw, tenant_id, "create_subscription", ref, op_id=op_id, actor=actor,
                 request={**values, "next_due": first_due.isoformat()}, subscription_id=sub["id"] if sub else None,
-                call=lambda: gw.create_subscription(customer_id=customer_id, value=value, billing_type=info.billing_type,
+                call=lambda: gw.create_subscription(customer_id=customer_id, value_cents=value, billing_type=info.billing_type,
                                                     next_due=first_due, description=desc, external_reference=ref))
 
     # DEC-FIN-B: o plano vigente não muda aqui. A contratação fica pendente até o pagamento confirmar
     # (_subscription_effect aplica). Quem não tem assinatura nasce "pending", sem acesso.
-    args = (plan["id"], seats, negotiated, value, gw.name, psid, info.billing_type, first_due)
+    args = (plan["id"], seats, negotiated_cents, value, gw.name, psid, info.billing_type, first_due)
     async with system_tx() as conn:
         sub = await conn.fetchrow(
             "select id from billing.subscriptions where tenant_id = $1 and status <> 'cancelled' for update", tenant_id)
         if sub:
             await conn.execute(
-                """update billing.subscriptions set pending_plan_id = $2, pending_seats = $3, pending_price_per_employee = $4,
-                     pending_monthly_value = $5, pending_since = now(), provider = $6, provider_subscription_id = $7,
+                """update billing.subscriptions set pending_plan_id = $2, pending_seats = $3, pending_price_per_employee_cents = $4,
+                     pending_monthly_value_cents = $5, pending_since = now(), provider = $6, provider_subscription_id = $7,
                      billing_type = $8, next_due_date = coalesce(next_due_date, $9) where id = $1""", sub["id"], *args)
             sid = sub["id"]
         else:
             sid = await conn.fetchval(
-                """insert into billing.subscriptions (tenant_id, plan_id, status, seats, price_per_employee, monthly_value,
-                     provider, provider_subscription_id, billing_type, next_due_date,
-                     pending_plan_id, pending_seats, pending_price_per_employee, pending_monthly_value, pending_since)
+                """insert into billing.subscriptions (tenant_id, plan_id, status, seats, price_per_employee_cents,
+                     monthly_value_cents, provider, provider_subscription_id, billing_type, next_due_date,
+                     pending_plan_id, pending_seats, pending_price_per_employee_cents, pending_monthly_value_cents,
+                     pending_since)
                    values ($1, $2, 'pending', $3, $4, $5, $6, $7, $8, $9, $2, $3, $4, $5, now()) returning id""",
                 tenant_id, *args)
         await conn.execute("""update billing.provider_operations set subscription_id = $2
@@ -335,7 +338,7 @@ async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, ne
             # Sem dinheiro de verdade: cria a primeira fatura localmente para a tela e os testes terem o que mostrar.
             await conn.execute(
                 """insert into billing.invoices (tenant_id, subscription_id, provider, provider_payment_id, description,
-                     amount, due_date, status, billing_type)
+                     amount_cents, due_date, status, billing_type)
                    values ($1, $2, $3, $4, $5, $6, $7, 'pending', $8)""",
                 tenant_id, sid, gw.name, f"sim_pay_{secrets.token_hex(6)}", desc, value, first_due, info.billing_type)
         waiting = await conn.fetch(
@@ -351,7 +354,7 @@ async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, ne
             log.warning("configuração fiscal da assinatura %s falhou: %s", sid, getattr(exc, "detail", exc))
     for w in waiting:                                  # webhooks que chegaram antes da gravação local
         await run_event(w["id"])
-    return {"monthly_value": value, "first_due_date": first_due.isoformat(), "provider": gw.name}
+    return {"monthly_value": to_reais(value), "first_due_date": first_due.isoformat(), "provider": gw.name}
 
 
 @router.post("/tenants/{tenant_id}/billing/subscribe")
@@ -375,7 +378,8 @@ async def subscribe(tenant_id: UUID, body: SubscribeIn, claims: dict = Depends(c
         await conn.execute(
             """insert into audit.events (tenant_id, actor_id, action, entity, entity_id, new_data)
                values ($1, $2::uuid, 'SUBSCRIPTION_CONTRACTED', 'billing.subscriptions', $1, $3)""",
-            tenant_id, claims["sub"], {"plan": body.plan_id, "seats": body.seats, "value": out["monthly_value"]})
+            tenant_id, claims["sub"], {"plan": body.plan_id, "seats": body.seats,
+                                     "value_cents": to_cents(out["monthly_value"])})
     return out
 
 
@@ -488,16 +492,17 @@ async def process_event(event_id: str) -> str:
             new = cur
             note = f"transição {cur} → {target} não aplicada: aguardando conciliação"
         fresh = new == target                          # evento antigo não sobrescreve valores e datas
+        amount = to_cents(payment.get("value") or 0)   # o gateway manda reais; aqui vira centavos uma vez só
         await conn.execute(
-            """insert into billing.invoices (tenant_id, subscription_id, provider, provider_payment_id, description, amount,
-                 net_amount, due_date, status, billing_type, invoice_url, bank_slip_url, paid_at)
+            """insert into billing.invoices (tenant_id, subscription_id, provider, provider_payment_id, description, amount_cents,
+                 net_amount_cents, due_date, status, billing_type, invoice_url, bank_slip_url, paid_at)
                values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
                        case when $9 = 'paid' then coalesce($13::date::timestamptz, now()) end)
                on conflict (provider_payment_id) do update set
                  status = excluded.status,
                  subscription_id = coalesce(billing.invoices.subscription_id, excluded.subscription_id),
-                 amount = case when $14 then excluded.amount else billing.invoices.amount end,
-                 net_amount = case when $14 then excluded.net_amount else billing.invoices.net_amount end,
+                 amount_cents = case when $14 then excluded.amount_cents else billing.invoices.amount_cents end,
+                 net_amount_cents = case when $14 then excluded.net_amount_cents else billing.invoices.net_amount_cents end,
                  due_date = case when $14 then excluded.due_date else billing.invoices.due_date end,
                  billing_type = case when $14 then excluded.billing_type else billing.invoices.billing_type end,
                  invoice_url = coalesce(excluded.invoice_url, billing.invoices.invoice_url),
@@ -506,18 +511,18 @@ async def process_event(event_id: str) -> str:
                                 else billing.invoices.paid_at end,
                  updated_at = now()""",
             tenant_id, sub_id, ev["provider"], payment["id"], payment.get("description"),
-            payment.get("value") or 0, payment.get("netValue"), date.fromisoformat(payment["dueDate"]), new,
+            amount, to_cents(payment.get("netValue")), date.fromisoformat(payment["dueDate"]), new,
             payment.get("billingType"), payment.get("invoiceUrl"), payment.get("bankSlipUrl"),
             date.fromisoformat(payment["paymentDate"]) if payment.get("paymentDate") else None, fresh)
         if sub_id and new != cur:
-            await _subscription_effect(conn, sub_id, new, float(payment.get("value") or 0))
+            await _subscription_effect(conn, sub_id, new, amount)
         await conn.execute(
             """update billing.webhook_events set processed_at = now(), locked_until = null, error = $2
                where id = $1""", event_id, note)
     return new
 
 
-async def _subscription_effect(conn, sub_id: UUID, invoice_status: str, amount: float) -> None:
+async def _subscription_effect(conn, sub_id: UUID, invoice_status: str, amount_cents: int) -> None:
     if invoice_status == "paid":
         # Pago e sem outra fatura vencida: fica em dia. Se há mudança pendente e a fatura cobre o valor novo
         # (ou a empresa ainda não tinha plano), a mudança é aplicada agora (DEC-FIN-B).
@@ -526,24 +531,25 @@ async def _subscription_effect(conn, sub_id: UUID, invoice_status: str, amount: 
         applied = await conn.fetchrow(
             """with s as (
                  select id, pending_plan_id is not null
-                          and (status = 'pending' or $2::float8 >= pending_monthly_value::float8 - 0.01) as apply
+                          and (status = 'pending' or $2::bigint >= pending_monthly_value_cents) as apply
                  from billing.subscriptions where id = $1)
                update billing.subscriptions t set
                  plan_id = case when s.apply then t.pending_plan_id else t.plan_id end,
                  seats = case when s.apply then t.pending_seats else t.seats end,
-                 price_per_employee = case when s.apply then t.pending_price_per_employee else t.price_per_employee end,
-                 monthly_value = case when s.apply then t.pending_monthly_value else t.monthly_value end,
+                 price_per_employee_cents = case when s.apply then t.pending_price_per_employee_cents
+                                                 else t.price_per_employee_cents end,
+                 monthly_value_cents = case when s.apply then t.pending_monthly_value_cents else t.monthly_value_cents end,
                  ends_at = case when s.apply then null else t.ends_at end,
                  trial_ends_at = case when s.apply then null else t.trial_ends_at end,
                  status = case when s.apply or t.pending_plan_id is null or t.status = 'past_due' then 'active' else t.status end,
                  past_due_since = null, grace_until = null,
                  pending_plan_id = case when s.apply then null else t.pending_plan_id end,
                  pending_seats = case when s.apply then null else t.pending_seats end,
-                 pending_price_per_employee = case when s.apply then null else t.pending_price_per_employee end,
-                 pending_monthly_value = case when s.apply then null else t.pending_monthly_value end,
+                 pending_price_per_employee_cents = case when s.apply then null else t.pending_price_per_employee_cents end,
+                 pending_monthly_value_cents = case when s.apply then null else t.pending_monthly_value_cents end,
                  pending_since = case when s.apply then null else t.pending_since end
                from s where t.id = s.id and t.status in ('pending', 'trial', 'active', 'past_due')
-               returning s.apply, t.tenant_id""", sub_id, amount)
+               returning s.apply, t.tenant_id""", sub_id, amount_cents)
         if applied and applied["apply"]:
             await conn.execute("update platform.tenants set sales_stage = 'customer', stage_changed_at = now() "
                                "where id = $1 and sales_stage <> 'customer'", applied["tenant_id"])
@@ -640,7 +646,7 @@ async def simulate(tenant_id: UUID, invoice_id: UUID, event: Literal["paid", "ov
     if inv is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Fatura não encontrada")
     payment = {"id": inv["provider_payment_id"], "subscription": inv["provider_subscription_id"],
-               "value": float(inv["amount"]), "dueDate": inv["due_date"].isoformat(),
+               "value": to_reais(inv["amount_cents"]), "dueDate": inv["due_date"].isoformat(),
                "status": "RECEIVED" if event == "paid" else "OVERDUE", "billingType": inv["billing_type"],
                "paymentDate": date.today().isoformat() if event == "paid" else None, "description": inv["description"],
                "externalReference": str(tenant_id)}
@@ -656,11 +662,12 @@ async def admin_invoices(status_: str | None = None, claims: dict = Depends(curr
         await staff.require(conn, "billing.view")
     async with system_tx() as conn:
         rows = await conn.fetch(
-            """select i.id, i.tenant_id, t.name as tenant_name, i.description, i.amount, i.due_date, i.status,
+            """select i.id, i.tenant_id, t.name as tenant_name, i.description, i.amount_cents, i.due_date, i.status,
                       i.billing_type, i.invoice_url, i.paid_at, i.provider
                from billing.invoices i join platform.tenants t on t.id = i.tenant_id
                where $1::text is null or i.status = $1 order by i.due_date desc limit 500""", status_)
-    return [{**dict(r), "amount": _f(r["amount"])} for r in rows]
+    return [{**{k: v for k, v in dict(r).items() if k != "amount_cents"}, "amount": to_reais(r["amount_cents"])}
+            for r in rows]
 
 
 class LinkIn(BillingInfo):
@@ -674,13 +681,14 @@ async def admin_link(tenant_id: UUID, body: LinkIn, claims: dict = Depends(curre
         await staff.require(conn, "subscriptions.edit")
     async with system_tx() as conn:
         sub = await conn.fetchrow(
-            """select s.seats, s.price_per_employee, p.* from billing.subscriptions s join billing.plans p on p.id = s.plan_id
+            """select s.seats, s.price_per_employee_cents as negotiated_cents, p.*
+               from billing.subscriptions s join billing.plans p on p.id = s.plan_id
                where s.tenant_id = $1 and s.status <> 'cancelled'""", tenant_id)
     if sub is None or sub["kind"] not in ("paid", "enterprise"):
         raise HTTPException(status.HTTP_409_CONFLICT, "Defina antes um plano pago para a empresa")
     if not sub["seats"]:
         raise HTTPException(status.HTTP_409_CONFLICT, "Defina as vidas contratadas antes de cobrar")
-    out = await activate_paid(tenant_id, sub, sub["seats"], body, _f(sub["price_per_employee"]), actor=claims["sub"])
+    out = await activate_paid(tenant_id, sub, sub["seats"], body, sub["negotiated_cents"], actor=claims["sub"])
     async with system_tx() as conn:
         await conn.execute(
             """insert into audit.events (tenant_id, actor_id, action, entity, entity_id, new_data)

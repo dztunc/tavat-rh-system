@@ -73,6 +73,24 @@ Quem aplica é o worker, pela fila de `app/durable.py` (migração `202612201926
 | 30 tentativas ou 14 dias | Dead-letter (`dead_at`, com o motivo em `error`) e `log.error`: conciliação manual |
 | Job duplicado | Um worker aplica; o outro sai sem efeito |
 
+## Dinheiro em centavos (ADR-005, DEC-FIN-A)
+
+Feito (Fase 2, etapa 3, entrega 1): colunas `*_cents` (bigint) em `billing.plans`, `billing.subscriptions` e
+`billing.invoices` (migração `20261220211923_dinheiro_em_centavos`). Regras:
+
+- Python faz conta só com `int` em centavos (`app/financial/money.py`). Reais → centavos uma vez, na entrada
+  (formulário, webhook), com meio para cima; centavos → reais só na saída (JSON da tela, chamada ao gateway).
+- Os contratos dos gateways recebem `value_cents`; o adaptador do Asaas converte para reais.
+- Percentuais em basis points (`apply_bps`).
+- O JSON do frontend não mudou: mesmos nomes, em reais.
+- Mudança pendente (DEC-FIN-B) compara centavos exatos (antes: float com tolerância de R$ 0,01).
+- Um gatilho mantém reais e centavos iguais em qualquer escrita, para quem ainda lê reais.
+
+Entrega 2 (depois): funções do backoffice, onboarding e assistente passam a centavos; colunas em reais e gatilhos saem.
+O dinheiro do marketplace (`agreed_rate`, `company_owes`, `daily_rate`, `reserves.fee`) vai para centavos na Fase 5.
+Quem lê esses valores e precisa acompanhar: `r_custo` e `/me/earnings` em `apps/api/app/routers/reports.py`
+(totais conferidos em `tests/test_reports.py`).
+
 ## Carência (ADR-011)
 
 Ao entrar em `past_due`, a assinatura recebe `grace_until`. O SQL (`entitlements`) e o Python (tela e avisos) só leem

@@ -43,16 +43,16 @@ class FakeGateway:
     async def find_subscription(self, external_reference: str) -> str | None:
         return self.subscriptions.get(external_reference)
 
-    async def create_subscription(self, *, customer_id: str, value: float, billing_type: str, next_due: date,
+    async def create_subscription(self, *, customer_id: str, value_cents: int, billing_type: str, next_due: date,
                                   description: str, external_reference: str) -> str:
-        self.calls.append(("create_subscription", {"external_reference": external_reference, "value": value}))
+        self.calls.append(("create_subscription", {"external_reference": external_reference, "value_cents": value_cents}))
         sid = self._id("sub")
         self.subscriptions[external_reference] = sid
         return sid
 
-    async def update_subscription(self, subscription_id: str, *, value: float, billing_type: str,
+    async def update_subscription(self, subscription_id: str, *, value_cents: int, billing_type: str,
                                   description: str) -> None:
-        self.calls.append(("update_subscription", {"subscription_id": subscription_id, "value": value}))
+        self.calls.append(("update_subscription", {"subscription_id": subscription_id, "value_cents": value_cents}))
 
     async def cancel_subscription(self, subscription_id: str) -> None:
         self.calls.append(("cancel_subscription", {"subscription_id": subscription_id}))

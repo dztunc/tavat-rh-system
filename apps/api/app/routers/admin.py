@@ -20,6 +20,7 @@ from .. import staff as staff_perms
 from ..auth import current_claims
 from ..config import get_settings
 from ..db import system_tx, user_tx
+from ..financial.money import to_cents
 from .auth import hash_code
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -90,6 +91,11 @@ class PlanIn(BaseModel):
     features: dict = Field(default_factory=dict)
 
 
+def _plan_cents(d: dict) -> dict:
+    """O formulário manda reais; o banco guarda centavos (ADR-005). Mantém a ordem das colunas."""
+    return {**d, "price_per_employee": to_cents(d["price_per_employee"]), "min_monthly": to_cents(d["min_monthly"])}
+
+
 @router.post("/plans", status_code=201)
 async def create_plan(body: PlanIn, claims: dict = Depends(current_claims)):
     if body.kind in ("trial", "poc") and not body.duration_hours:
@@ -98,10 +104,10 @@ async def create_plan(body: PlanIn, claims: dict = Depends(current_claims)):
         await _require(conn, "plans.edit")
         try:
             await conn.execute(
-                """insert into billing.plans (id, name, kind, description, price_per_employee, min_monthly, max_employees,
-                     duration_hours, contact_sales, public, active, sort, features)
+                """insert into billing.plans (id, name, kind, description, price_per_employee_cents, min_monthly_cents,
+                     max_employees, duration_hours, contact_sales, public, active, sort, features)
                    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)""",
-                *body.model_dump().values())
+                *_plan_cents(body.model_dump()).values())
         except asyncpg.UniqueViolationError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, "Já existe um plano com esse código") from exc
     return {"id": body.id}
@@ -111,13 +117,13 @@ async def create_plan(body: PlanIn, claims: dict = Depends(current_claims)):
 async def update_plan(plan_id: str, body: PlanIn, claims: dict = Depends(current_claims)):
     if body.kind in ("trial", "poc") and not body.duration_hours:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Demonstração e POC precisam de validade (horas)")
-    d = body.model_dump()
+    d = _plan_cents(body.model_dump())
     d.pop("id")
     async with user_tx(claims) as conn:
         await _require(conn, "plans.edit")
         r = await conn.execute(
-            """update billing.plans set name = $2, kind = $3, description = $4, price_per_employee = $5, min_monthly = $6,
-                 max_employees = $7, duration_hours = $8, contact_sales = $9, public = $10, active = $11, sort = $12,
+            """update billing.plans set name = $2, kind = $3, description = $4, price_per_employee_cents = $5,
+                 min_monthly_cents = $6, max_employees = $7, duration_hours = $8, contact_sales = $9, public = $10, active = $11, sort = $12,
                  features = $13 where id = $1""", plan_id, *d.values())
     if r.endswith(" 0"):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Plano não encontrado")
@@ -314,22 +320,22 @@ async def put_subscription(tenant_id: UUID, body: SubscriptionIn, claims: dict =
             "select id from billing.subscriptions where tenant_id = $1 and status <> 'cancelled'", tenant_id)
         if current:
             await conn.execute(
-                """update billing.subscriptions set plan_id = $2, status = $3, seats = $4, price_per_employee = $5,
+                """update billing.subscriptions set plan_id = $2, status = $3, seats = $4, price_per_employee_cents = $5,
                      trial_ends_at = $6, notes = $7, ends_at = $8,
                      cancelled_at = case when $3 = 'cancelled' then current_date end,
                      -- carência numa data só (ADR-011): a mesma regra do webhook
                      past_due_since = case when $3 = 'past_due' then coalesce(past_due_since, now()) end,
                      grace_until = case when $3 = 'past_due' then coalesce(grace_until, now() + make_interval(days => $9)) end
                    where id = $1""",
-                current, body.plan_id, body.status, body.seats, body.price_per_employee, body.trial_ends_at, body.notes,
+                current, body.plan_id, body.status, body.seats, to_cents(body.price_per_employee), body.trial_ends_at, body.notes,
                 body.ends_at, get_settings().billing_grace_days)
         else:
             await conn.execute(
-                """insert into billing.subscriptions (tenant_id, plan_id, status, seats, price_per_employee, trial_ends_at,
+                """insert into billing.subscriptions (tenant_id, plan_id, status, seats, price_per_employee_cents, trial_ends_at,
                      notes, ends_at, past_due_since, grace_until)
                    values ($1, $2, $3, $4, $5, $6, $7, $8, case when $3 = 'past_due' then now() end,
                            case when $3 = 'past_due' then now() + make_interval(days => $9) end)""",
-                tenant_id, body.plan_id, body.status, body.seats, body.price_per_employee, body.trial_ends_at, body.notes,
+                tenant_id, body.plan_id, body.status, body.seats, to_cents(body.price_per_employee), body.trial_ends_at, body.notes,
                 body.ends_at, get_settings().billing_grace_days)
     return {"ok": True}
 

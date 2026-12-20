@@ -39,10 +39,11 @@ class SubscriptionPort(Protocol):
     async def find_subscription(self, external_reference: str) -> str | None:
         """Conciliação: id da assinatura criada com este externalReference, se existir."""
 
-    async def create_subscription(self, *, customer_id: str, value: float, billing_type: str, next_due: date,
-                                  description: str, external_reference: str) -> str: ...
+    async def create_subscription(self, *, customer_id: str, value_cents: int, billing_type: str, next_due: date,
+                                  description: str, external_reference: str) -> str:
+        """Valores sempre em centavos (ADR-005); o adaptador converte para o formato do gateway."""
 
-    async def update_subscription(self, subscription_id: str, *, value: float, billing_type: str,
+    async def update_subscription(self, subscription_id: str, *, value_cents: int, billing_type: str,
                                   description: str) -> None: ...
 
     async def cancel_subscription(self, subscription_id: str) -> None: ...

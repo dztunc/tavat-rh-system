@@ -8,6 +8,7 @@ import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { ProProfile, type ProProfileData } from "./marketplace";
 import { Alert, brl, errMsg, fmtDate, useApi, weekday } from "./ui";
+import { ProVerification, ProVerifyBanner } from "./verification";
 
 type Feed = { opportunity_id: string; company: string; title: string; description: string | null; area: string;
   work_date: string; start_time: string; end_time: string; daily_rate: number; city: string; distance_km: number | null;
@@ -69,6 +70,7 @@ export function ProfessionalApp({ name }: { name: string }) {
   const [tab, setTab] = useState<Tab>("feed");
   const [offer, setOffer] = useState<Feed | null>(null);
   const [job, setJob] = useState<string | null>(null);
+  const [verify, setVerify] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
@@ -111,6 +113,8 @@ export function ProfessionalApp({ name }: { name: string }) {
     <div className="pa">
       {offer ? (
         <Offer o={offer} onClose={() => setOffer(null)} onApplied={() => { setOffer(null); jobs.reload(); }} />
+      ) : verify ? (
+        <div className="pa-body"><ProVerification onBack={() => setVerify(false)} /></div>
       ) : openJob ? (
         <JobDetail j={openJob} onBack={() => setJob(null)} onChange={() => jobs.reload()} />
       ) : (
@@ -132,6 +136,7 @@ export function ProfessionalApp({ name }: { name: string }) {
           )}
           <div className="pa-body">
             <Alert>{err}</Alert>
+            {tab === "feed" && <ProVerifyBanner onOpen={() => setVerify(true)} />}
             {tab === "feed" && (active ? <FeedList onOpen={setOffer} /> : (
               <div className="pa-empty"><b>Você está pausado.</b><span>Toque em "Pausado" no topo para voltar a receber vagas.</span></div>
             ))}
@@ -143,6 +148,9 @@ export function ProfessionalApp({ name }: { name: string }) {
                   <div className="pa-av">{name.split(" ").map((x) => x[0]).slice(0, 2).join("")}</div>
                   <div><b>{name}</b><small>{p.city} · até {p.max_distance_km} km · {p.areas.map((a) => a.name).join(", ")}</small></div>
                 </div>
+                <button type="button" className="v-banner plain" onClick={() => setVerify(true)}>
+                  <b>Verificação de identidade</b><span>Documento com foto, selfie e comprovante de endereço.</span>
+                </button>
                 <ProProfile current={p} onSaved={() => { prof.reload(); setTab("feed"); }} />
               </>
             )}
@@ -153,7 +161,7 @@ export function ProfessionalApp({ name }: { name: string }) {
         <nav className="pa-tabs" aria-label="Renda extra">
           {([["feed", "Vagas", "bolt"], ["jobs", "Trabalhos", "list"], ["money", "Ganhos", "wallet"], ["me", "Perfil", "user"]] as const).map(([k, l, ic]) => (
             <button key={k} type="button" className={tab === k && !openJob ? "on" : ""} aria-current={tab === k ? "page" : undefined}
-              onClick={() => { setJob(null); setTab(k); }}>
+              onClick={() => { setJob(null); setVerify(false); setTab(k); }}>
               <I n={ic} s={22} />{l}
               {k === "jobs" && (jobs.data ?? []).some((j) => j.status === "confirmed") && <i className="pa-dot" />}
             </button>
@@ -247,7 +255,7 @@ function Offer({ o, onClose, onApplied }: { o: Feed; onClose: () => void; onAppl
           {o.slots_left <= 2 && <span className="tag warn">{o.slots_left === 1 ? "Última vaga" : "Restam 2"}</span>}
         </div>
         <h2>{o.title}</h2>
-        <div className="pa-line"><span><I n="shield" s={17} /></span><div><b>{o.company}</b><small>Empresa com assinatura ativa na Tavat</small></div></div>
+        <div className="pa-line"><span><I n="shield" s={17} /></span><div><b>{o.company}</b><small>Empresa verificada pela Tavat (CNPJ e responsáveis conferidos)</small></div></div>
         <div className="pa-line"><span><I n="clock" s={17} /></span><div><b>{dayLabel(o.work_date)} · {hm(o.start_time)}–{hm(o.end_time)}</b><small>{h.toLocaleString("pt-BR")} h no local{h > 6 ? ", com intervalo" : ""}</small></div></div>
         <div className="pa-line"><span><I n="pin" s={17} /></span><div><b>{o.distance_km != null ? `${o.distance_km.toLocaleString("pt-BR")} km de você` : o.city}</b><small>{o.city} · o endereço completo aparece quando a empresa escolher você</small></div></div>
         {o.description && <p className="pa-desc">{o.description}</p>}

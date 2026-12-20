@@ -71,6 +71,10 @@ class Settings(BaseSettings):
 
     # Verificação em duas etapas obrigatória para a equipe Tavat no backoffice (desligue só no ambiente local).
     staff_require_2fa: bool = True
+    # Verificação (fase 2). CNPJ: brasilapi | simulated. KYC: manual (fila do backoffice) ou o fornecedor contratado.
+    cnpj_lookup: str = "brasilapi"
+    kyc_provider: str = "manual"
+    verification_retention_days: int = 180     # depois da decisão, as imagens são apagadas (fica o resultado)
     # Alertas de erro (opcional). Vazio = desligado.
     sentry_dsn: str = ""
 

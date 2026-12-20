@@ -31,6 +31,10 @@ async def _staff_with_plan(conn, tenant_id: UUID):
     """Gastar no marketplace (publicar, contratar) exige plano válido com o recurso marketplace."""
     await _staff(conn, tenant_id)
     await require_plan(conn, tenant_id, "marketplace")
+    if not await conn.fetchval("select verification.tenant_verified($1)", tenant_id):
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "Sua empresa precisa ser verificada pela Tavat para usar o marketplace. "
+                            "O admin da empresa envia os documentos na tela Verificação.")
 
 
 async def _staff(conn, tenant_id: UUID):

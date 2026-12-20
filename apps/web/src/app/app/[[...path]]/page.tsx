@@ -12,6 +12,7 @@ import { MySchedule, SchedulesPanel } from "@/components/schedules";
 import { PendingTerms, SecurityModal, type PendingLegal } from "@/components/account";
 import { BillingPanel, EmployeeEditModal, MembersPanel } from "@/components/company-admin";
 import { Tabs } from "@/components/ui";
+import { CompanyVerification, CompanyVerifiedNotice } from "@/components/verification";
 
 type Membership = { tenant_id: string; tenant_name: string; slug: string; role: Role };
 type Role = "tenant_admin" | "hr" | "manager" | "employee" | "it" | "finance" | "buyer" | "viewer";
@@ -138,12 +139,12 @@ export default function Home() {
   );
 }
 
-type CompanyTab = "planner" | "schedules" | "assistant" | "vagas" | "people" | "import" | "org" | "users" | "billing";
+type CompanyTab = "planner" | "schedules" | "assistant" | "vagas" | "people" | "import" | "org" | "users" | "billing" | "verification";
 
 /* O que cada papel da empresa vê. Endereços diretos (/assinatura, /usuarios) abrem a aba, se o papel tiver. */
 const VIEWS: Record<Exclude<Role, "employee">, { title: string; tabs: [CompanyTab, string][] }> = {
   tenant_admin: { title: "Painel da empresa", tabs: [["planner", "Planejamento 5x2"], ["schedules", "Escalas"], ["assistant", "Assistente"],
-    ["vagas", "Vagas"], ["people", "Colaboradores"], ["import", "Importar CSV"], ["org", "Estrutura"], ["users", "Usuários"], ["billing", "Assinatura"]] },
+    ["vagas", "Vagas"], ["people", "Colaboradores"], ["import", "Importar CSV"], ["org", "Estrutura"], ["users", "Usuários"], ["billing", "Assinatura"], ["verification", "Verificação"]] },
   hr: { title: "Painel do RH", tabs: [["planner", "Planejamento 5x2"], ["schedules", "Escalas"], ["assistant", "Assistente"],
     ["vagas", "Vagas"], ["people", "Colaboradores"], ["import", "Importar CSV"], ["org", "Estrutura"], ["users", "Usuários"]] },
   manager: { title: "Minha equipe", tabs: [["schedules", "Escalas"], ["assistant", "Assistente"], ["vagas", "Vagas"], ["people", "Colaboradores"]] },
@@ -152,7 +153,7 @@ const VIEWS: Record<Exclude<Role, "employee">, { title: string; tabs: [CompanyTa
   buyer: { title: "Vagas", tabs: [["vagas", "Vagas"], ["schedules", "Escalas"]] },
   viewer: { title: "Escalas", tabs: [["schedules", "Escalas"]] },
 };
-const PATH_TAB: Record<string, CompanyTab> = { assinatura: "billing", usuarios: "users", colaboradores: "people", vagas: "vagas", escalas: "schedules" };
+const PATH_TAB: Record<string, CompanyTab> = { verificacao: "verification", assinatura: "billing", usuarios: "users", colaboradores: "people", vagas: "vagas", escalas: "schedules" };
 
 function CompanyView({ role, tenantId, start }: { role: Role; tenantId: string; start?: string }) {
   if (role === "employee") return <EmployeeView />;
@@ -177,12 +178,15 @@ function CompanyTabs({ tenantId, items, initial, role }: { tenantId: string; ite
       {tab === "planner" && <Planner tenantId={tenantId} />}
       {tab === "schedules" && <SchedulesPanel tenantId={tenantId} openVersion={openVersion} />}
       {tab === "assistant" && <Assistant tenantId={tenantId} onOpenVersion={(id) => { setOpenVersion(id); setTab("schedules"); }} />}
-      {tab === "vagas" && <CompanyOpportunities tenantId={tenantId} />}
+      {tab === "vagas" && <>
+        <CompanyVerifiedNotice tenantId={tenantId} onGo={items.some(([k]) => k === "verification") ? () => setTab("verification") : undefined} />
+        <CompanyOpportunities tenantId={tenantId} /></>}
       {tab === "people" && <EmployeeList tenantId={tenantId} canInvite={items.some(([k]) => k === "import")} canEdit={isHr(role)} />}
       {tab === "import" && <ImportCsv tenantId={tenantId} onDone={() => setTab("people")} />}
       {tab === "org" && <OrgTree tenantId={tenantId} />}
       {tab === "users" && <MembersPanel tenantId={tenantId} />}
       {tab === "billing" && <BillingPanel tenantId={tenantId} dev={isDev()} />}
+      {tab === "verification" && <CompanyVerification tenantId={tenantId} />}
     </>
   );
 }

@@ -99,6 +99,19 @@ select id, event, error, received_at from billing.webhook_events where error is 
 | Meta Cloud API | códigos por WhatsApp | `WHATSAPP_*`. Modelo de autenticação `tavat_codigo` aprovado, com botão "copiar código". | envio simulado |
 | Resend | e-mails (códigos e avisos) | `RESEND_API_KEY`, domínio tavat.com.br verificado (SPF e DKIM na Cloudflare) | envio simulado |
 | Sentry | alertas de erro | `SENTRY_DSN` | desligado |
+| BrasilAPI | consulta de CNPJ e quadro de sócios na verificação da empresa | `CNPJ_LOOKUP=brasilapi` (gratuita, sem chave) | `simulated` só em testes |
+| KYC (idwall, unico, CAF) | análise automática de documento e selfie | `KYC_PROVIDER` (hoje `manual`: fila do backoffice) | análise manual |
+
+### Verificação (fase 2)
+
+- Arquivos no bucket privado `verification` do Supabase Storage (criado pela migração 17). Sem políticas para usuários:
+  só a API, com a chave de serviço, lê e grava. Limite de 10 MB; tipo conferido pelos primeiros bytes do arquivo.
+- Cron do worker às 6h UTC: vence documentos com validade passada e apaga as imagens `VERIFICATION_RETENTION_DAYS` dias
+  depois da decisão (padrão 180).
+- Quem analisa: papéis `owner`, `verification` e `cs` da equipe Tavat (permissão `verification.review`). Tipos de
+  documento: `owner` e `verification`.
+- Em produção, a empresa e os profissionais que já existem começam **não verificados**. Os de exemplo do seed já vêm
+  verificados.
 
 ## Verificação em duas etapas
 

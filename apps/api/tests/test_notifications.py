@@ -67,7 +67,8 @@ async def test_avisos_do_marketplace_e_lembrete(client, h):
         area = await conn.fetchval("select area_id from professionals.profile_areas where user_id = $1::uuid limit 1", PAULA)
     r = await client.post(f"/tenants/{TENANT_A}/opportunities", headers=h("rh_a"), json={
         "title": "Teste de avisos", "area_id": area, "work_date": str(date.today() + timedelta(days=3)),
-        "start_time": "10:00", "end_time": "16:00", "daily_rate": 140, "city": "Goiânia", "state": "GO"})
+        "start_time": "10:00", "end_time": "16:00", "daily_rate": 140, "city": "Goiânia", "state": "GO",
+        "fill_mode": "review"})
     assert r.status_code == 201, r.text
     opp = r.json()["id"]
     assert "notified" in r.json()

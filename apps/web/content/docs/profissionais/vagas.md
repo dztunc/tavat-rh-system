@@ -22,6 +22,30 @@ A ordem é pela data da vaga e depois pela distância.
 
 ## Candidatar-se
 
+## Aceite imediato
+
+Vagas com o selo **ACEITE NA HORA** (ou **PARA VOCÊ**) são de quem aceitar primeiro. Toque em **Aceitar**: o
+trabalho vai direto para Trabalhos, com o endereço completo.
+
+- **PARA VOCÊ**: você está entre os 10 profissionais mais bem avaliados para a vaga. Por 2 minutos só vocês veem.
+  O aviso chega no celular.
+- Depois de 2 minutos, todos os compatíveis recebem a vaga. Depois de 10 minutos, ela fica aberta no feed.
+- **Não posso**: a vaga some do seu feed e você não recebe mais aviso dela.
+- **Desfazer**: até 5 minutos depois de aceitar, sem penalidade. Depois disso, vale a regra de cancelamento.
+- Você não consegue aceitar dois trabalhos no mesmo horário.
+- Com a mesma empresa, o limite é de 8 trabalhos por mês e 3 semanas seguidas. Isso mantém o trabalho eventual; as
+  vagas dela voltam no mês seguinte ou depois de uma semana de intervalo.
+
+## Diária mínima
+
+Em **Perfil**, informe a sua diária mínima e marque **Não me mostrar vagas abaixo da minha diária mínima**. Vagas
+abaixo dela não aparecem e não chegam como aviso.
+
+Recusar, ignorar ou desfazer em até 5 minutos nunca muda a sua posição nas próximas vagas. Veja as
+[regras do marketplace](/docs/marketplace/regras).
+
+## Vagas por candidatura
+
 Toque na vaga, escreva uma mensagem opcional (até 500 caracteres) e envie. A empresa decide. Possíveis respostas:
 
 | Mensagem | Motivo |
@@ -31,7 +55,6 @@ Toque na vaga, escreva uma mensagem opcional (até 500 caracteres) e envie. A em
 | Vaga não está aberta | a vaga foi preenchida ou cancelada |
 
 :::planejado
-- Receber vagas na hora, com aviso no celular e aceite imediato (quem aceitar primeiro fica com a vaga).
 - Ordem por "melhores vagas" (valor, distância, reputação da empresa).
 - Botão para retirar a candidatura (hoje só pela API).
 Veja [O que vem por aí](/docs/marketplace/proximas-regras).

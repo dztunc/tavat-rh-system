@@ -115,7 +115,7 @@ function StatusBox({ v, who }: { v: Verification; who: "pro" | "company" }) {
     none: who === "pro" ? "Envie os documentos abaixo. A Tavat confere em até 1 dia útil e você passa a se candidatar às vagas."
       : "Consulte o CNPJ e envie os documentos. Depois da análise da Tavat, a empresa pode publicar vagas no marketplace.",
     pending: "Recebemos tudo. A análise da Tavat costuma levar até 1 dia útil; avisamos quando terminar.",
-    verified: who === "pro" ? "Sua identidade está verificada. Você pode se candidatar às vagas."
+    verified: who === "pro" ? "Sua identidade está verificada. Você pode aceitar vagas e se candidatar."
       : "Empresa verificada. As vagas mostram o selo de empresa verificada aos profissionais.",
     rejected: "A análise pediu correções. Troque os documentos marcados e envie de novo.",
     expired: "Um documento venceu. Envie a versão atual para voltar a usar o marketplace.",

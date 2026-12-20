@@ -360,6 +360,16 @@ async def engagement_reminders(ctx: dict) -> dict:
     return out
 
 
+async def opportunity_wave2(ctx: dict, opportunity_id: str) -> int:
+    """Segunda onda do aceite imediato (2 minutos depois da publicação)."""
+    from . import waves
+    conn = await _db()
+    try:
+        return await waves.second(opportunity_id, conn)
+    finally:
+        await conn.close()
+
+
 async def daily_cleanup(ctx: dict) -> dict:
     conn = await _db()
     try:
@@ -372,7 +382,7 @@ async def daily_cleanup(ctx: dict) -> dict:
 
 class WorkerSettings:
     functions = [ping, clickup_create_task, send_notification, daily_billing_notices, daily_verification,
-                 send_push, engagement_reminders, daily_cleanup]
+                 send_push, engagement_reminders, daily_cleanup, opportunity_wave2]
     cron_jobs = [cron(daily_billing_notices, hour={12}, minute={0}, run_at_startup=False),   # 12h UTC = 9h em Brasília
                  cron(daily_verification, hour={6}, minute={0}, run_at_startup=False),
                  cron(daily_cleanup, hour={6}, minute={30}, run_at_startup=False),

@@ -26,6 +26,9 @@ async def test_aceite_imediato(client, h):
         area = await conn.fetchval("select area_id from professionals.profile_areas where user_id = $1::uuid limit 1", PAULA)
     day = date.today() + timedelta(days=4)
     created = []
+    async with db.system_tx() as conn:
+        # este teste cobre o aceite e o conflito de horário; o limite de recorrência tem teste próprio
+        await conn.execute("update marketplace.rules set max_jobs_week = 7")
     try:
         out = await new_opp(client, h, area, day)
         opp = out["id"]
@@ -96,6 +99,7 @@ async def test_aceite_imediato(client, h):
                                        "and professional_id = $2::uuid", opp, PAULA) == 1
     finally:
         async with db.system_tx() as conn:
+            await conn.execute("update marketplace.rules set max_jobs_week = 2")
             for o in created:
                 await conn.execute("delete from engagements.engagements where opportunity_id = $1::uuid", o)
                 await conn.execute("delete from marketplace.applications where opportunity_id = $1::uuid", o)

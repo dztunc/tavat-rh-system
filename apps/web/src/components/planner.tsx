@@ -23,7 +23,7 @@ type Plan = { id: string; status?: string; valid: boolean; roles: Role[];
 type Cand = { id: string; full_name: string; team: string; branch: string; schedule_status: string; spare: number };
 type Decision = { source: "marketplace" | "internal" | "none"; slots: number; employee_ids: string[] };
 
-const SCEN = [["simple", "5x2 simples"], ["rotation", "Revezamento"], ["covered", "Com cobertura"]] as const;
+const SCEN = [["simple", "5x2 simples"], ["rotation", "Revezamento"], ["covered", "Custo das lacunas"]] as const;
 const RULE: Record<string, string> = {
   "5x2": "Duas folgas por semana", jornada_semanal: "Jornada semanal", jornada_diaria: "Jornada diária",
   intervalo: "Intervalo de almoço", interjornada: "Descanso entre turnos (11 h)", dias_seguidos: "Dias seguidos",
@@ -85,7 +85,7 @@ export function Planner({ tenantId }: { tenantId: string }) {
       <div className="card">
         <h2>Planejar a loja na 5x2</h2>
         <p className="muted small" style={{ marginBottom: 12 }}>
-          Informe como a loja atendia na 6x1. O motor compara os cenários, mostra o que fica descoberto e transforma as lacunas em escala e vagas.
+          Informe como a loja atendia na 6x1. O motor compara os cenários, monta os rascunhos de escala e mostra o que fica descoberto. Você decide como resolver cada lacuna.
         </p>
         <div className="two">
           <label className="field"><span className="lbl">Unidade</span>
@@ -113,7 +113,7 @@ export function Planner({ tenantId }: { tenantId: string }) {
               {WD.map((d, i) => <option key={d} value={i}>{d}</option>)}
             </select></label>
         </div>
-        <span className="lbl">Onde prefere concentrar as lacunas (para vender esses dias como vagas)</span>
+        <span className="lbl">Onde prefere concentrar as lacunas</span>
         <div className="chips" style={{ margin: "6px 0 12px" }}>
           <button type="button" className={`chip ${f.preferred.size === 0 ? "on" : ""}`} onClick={() => setF({ ...f, preferred: new Set() })}>Espalhar na semana</button>
           {WD.map((d, i) => f.open.has(i) && <button key={d} type="button" className={`chip ${f.preferred.has(i) ? "on" : ""}`} onClick={() => toggle("preferred", i)}>{d}</button>)}
@@ -121,14 +121,14 @@ export function Planner({ tenantId }: { tenantId: string }) {
         {branch && (
           <div className="scroll">
             <table className="tbl">
-              <thead><tr><th>Função</th><th>Pessoas</th><th>Precisa por dia</th><th>Diária no marketplace</th></tr></thead>
+              <thead><tr><th>Função</th><th>Pessoas</th><th>Precisa por dia</th><th>Valor por dia (referência)</th></tr></thead>
               <tbody>{branch.teams.filter((t) => t.people).map((t) => (
                 <tr key={t.id}>
                   <td><b>{t.name}</b></td><td>{t.people}</td>
                   <td><input className="input" style={{ width: 90 }} type="number" min={0} value={demand[t.id] ?? t.people}
                     onChange={(e) => setDemand({ ...demand, [t.id]: +e.target.value })} aria-label={`Pessoas por dia em ${t.name}`} /></td>
                   <td><input className="input" style={{ width: 110 }} type="number" min={0} step="5" value={rates[t.id] ?? ""}
-                    onChange={(e) => setRates({ ...rates, [t.id]: e.target.value === "" ? "" : +e.target.value })} aria-label={`Diária de ${t.name}`} /></td>
+                    onChange={(e) => setRates({ ...rates, [t.id]: e.target.value === "" ? "" : +e.target.value })} aria-label={`Valor por dia de ${t.name}`} /></td>
                 </tr>))}
               </tbody>
             </table>
@@ -156,10 +156,10 @@ function PlanResult({ tenantId, plan, onApplied }: { tenantId: string; plan: Pla
         <ScenCard title="5x2 simples" sub={`Todos folgam ${closed} e domingo`} t={t.simple} active={scen === "simple"} onClick={() => setScen("simple")} />
         <ScenCard title="Revezamento" sub={plan.params.preferred_gap_days.length ? `Lacunas em ${plan.params.preferred_gap_days.map((d) => WD[d]).join(", ")}` : "Folgas distribuídas na semana"} t={t.rotation} active={scen === "rotation"} onClick={() => setScen("rotation")} />
         <div className={`scen ${scen === "covered" ? "on" : ""}`} onClick={() => setScen("covered")} role="button" tabIndex={0}>
-          <span className="lbl">Com cobertura</span>
-          <b className="big">100%</b>
-          <small>{t.rotation.gap_shifts} vagas · {t.rotation.gap_hours.toLocaleString("pt-BR")} h</small>
-          <small>{brl(plan.roles.reduce((s, r) => s + (r.scenarios.covered.estimated_cost ?? 0), 0))} estimado (diárias + 15%)</small>
+          <span className="lbl">Custo das lacunas</span>
+          <b className="big">{t.rotation.gap_shifts}</b>
+          <small>turnos sem cobertura · {t.rotation.gap_hours.toLocaleString("pt-BR")} h</small>
+          <small>{brl(plan.roles.reduce((s, r) => s + (r.scenarios.covered.estimated_cost ?? 0), 0))} se resolvidas com trabalhos pontuais (valor + 15%)</small>
         </div>
       </div>
       <div className="card">
@@ -206,7 +206,7 @@ function RoleGrid({ role, scen }: { role: Role; scen: "simple" | "rotation" | "c
     <>
       <p className="muted small" style={{ margin: "10px 0" }}>
         {covered
-          ? `${role.scenarios.covered.vacancy_shifts} vagas (${role.scenarios.covered.vacancy_hours} h) cobrem 100% do atendimento.`
+          ? `${role.scenarios.covered.vacancy_shifts} turnos sem cobertura (${role.scenarios.covered.vacancy_hours} h). O custo estimado considera resolvê-los com trabalhos pontuais.`
           : s.gap_shifts
             ? `${s.gap_shifts} turnos pendentes (${s.gap_hours} h), ${s.gap_shifts_per_week} por semana: ${byWd.map(([d, n]) => `${d} ${n}`).join(" · ")}.`
             : "Atendimento completo, sem pendências."}
@@ -221,8 +221,8 @@ function RoleGrid({ role, scen }: { role: Role; scen: "simple" | "rotation" | "c
               </tr>
             ))}
             {covered && (
-              <tr><td className="name tv">Vagas Tavat</td>
-                {s.days.map((d) => <td key={d.date}>{d.gap ? <span className="cell vac" title={`${d.gap} vaga(s)`}>{d.gap}</span> : null}</td>)}
+              <tr><td className="name tv">Lacunas</td>
+                {s.days.map((d) => <td key={d.date}>{d.gap ? <span className="cell vac" title={`${d.gap} turno(s) sem cobertura`}>{d.gap}</span> : null}</td>)}
               </tr>
             )}
             <tr className="cov"><td className="name">Na loja / precisa</td>
@@ -234,7 +234,7 @@ function RoleGrid({ role, scen }: { role: Role; scen: "simple" | "rotation" | "c
           </tbody>
         </table>
       </div>
-      <p className="legend small muted"><span className="cell work">T</span> trabalha <span className="cell off">F</span> folga <span className="cell absence">A</span> férias {covered && <><span className="cell vac">n</span> vagas</>}</p>
+      <p className="legend small muted"><span className="cell work">T</span> trabalha <span className="cell off">F</span> folga <span className="cell absence">A</span> férias {covered && <><span className="cell vac">n</span> turnos sem cobertura</>}</p>
     </>
   );
 }

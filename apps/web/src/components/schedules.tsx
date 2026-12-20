@@ -165,12 +165,12 @@ function VersionView({ tenantId, versionId, onChanged }:
         {draft && <button className="btn" onClick={publish} disabled={busy || errors.length > 0}>Publicar</button>}
         {draft && <button className="btn ghost" onClick={discard} disabled={busy}>Descartar</button>}
         {!draft && <button className="btn ghost" onClick={duplicate} disabled={busy}>Criar nova versão</button>}
-        {deficit > 0 && <button className="btn ghost" onClick={gaps} disabled={busy}>Abrir vagas para as lacunas</button>}
+        {deficit > 0 && <button className="btn ghost" onClick={gaps} disabled={busy}>Publicar lacunas no marketplace</button>}
       </div>
       <p className="muted small">
         {grid.version.notes ? `${grid.version.notes} · ` : ""}
         {grid.shift ? `Turno ${grid.shift.start}–${grid.shift.end} · ` : ""}
-        {deficit ? `${deficit} diárias faltando no mês` : "Cobertura completa"}
+        {deficit ? `${deficit} turnos sem cobertura no mês` : "Cobertura completa"}
         {grid.version.status === "published" ? ` · ${grid.acknowledged} colaboradores deram ciência` : ""}
         {draft ? " · Clique num dia para alternar trabalho/folga." : ""}
       </p>

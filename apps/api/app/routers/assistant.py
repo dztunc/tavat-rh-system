@@ -32,7 +32,7 @@ Brasil, em texto simples e curto (sem tabelas markdown largas).
 
 Regras do negócio: escala 5x2 (5 dias de trabalho e 2 folgas por semana), no máximo 6 dias seguidos,
 folga no domingo pelo menos a cada N semanas (configuração da equipe), ausências (férias, atestado)
-viram folga obrigatória. Dias sem gente suficiente são "déficits" e podem virar vagas no marketplace.
+viram folga obrigatória. Dias sem gente suficiente são "déficits" (turnos sem cobertura). A empresa decide como resolver: trocar folgas, remanejar, contratar ou, se quiser, publicar um trabalho pontual no marketplace.
 
 Como trabalhar:
 - Use as ferramentas para buscar dados reais; nunca invente nomes, números ou datas.

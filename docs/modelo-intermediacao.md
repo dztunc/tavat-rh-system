@@ -9,7 +9,7 @@
 | Ponto | Situação |
 |---|---|
 | 4.1 Termos | ✅ Termos 2.0 publicados como minuta (`20261220000021_terms_v2.sql`). Falta a revisão jurídica |
-| 4.2 Limite de recorrência | ✅ 8 por mês e 3 semanas seguidas, em `marketplace.rules`, com trava, aviso à empresa e testes |
+| 4.2 Limite de recorrência | ✅ Cinco janelas do anexo (2 por semana, 6 em 30 dias, 18 em 90 dias, 3 semanas seguidas, 3 vezes no mesmo dia e horário), em `marketplace.rules`, com trava, aviso a 80% e testes. Termos 2.1. Falta contar a reserva paga e o grupo econômico |
 | 4.3 Vagas da escala | ✅ Título com o serviço e o dia. A sugestão de contratar quando a lacuna se repete ainda falta |
 | 4.4 Liberdade de recusar | ✅ Teste prova que recusas não mudam a posição. A guarda por 5 anos ainda falta |
 | 4.5 Cancelamento simétrico | ⏳ Entra na próxima parte (check-in, cancelamento, multa e reserva) |

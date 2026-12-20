@@ -193,36 +193,41 @@ def _db_error(exc: Exception) -> str:
     return (exc.args[0] if exc.args else "Não foi possível agora").split("\n")[0]
 
 
-async def recurrence_notice(conn, professional_id: str, tenant_id, work_date, team_id=None, branch_id=None) -> None:
-    """Avisa a empresa quando um profissional chega perto do limite de recorrência com ela.
+async def recurrence_notice(conn, professional_id: str, tenant_id, work_date, start_time=None,
+                            team_id=None, branch_id=None) -> None:
+    """Avisa a empresa quando um profissional chega a 80% de algum limite de recorrência com ela.
 
-    O limite mantém o trabalho eventual (docs/modelo-intermediacao.md, 4.2). Já com o trabalho criado, a conta de
-    marketplace.recurrence inclui um trabalho hipotético a mais no mês: por isso o "- 1". A semana do trabalho
-    já conta na sequência, então week_streak é a sequência real.
+    Os limites mantêm o trabalho eventual (docs/modelo-intermediacao-anexo-respostas.md, 2.2). Com o trabalho já
+    criado, as contagens de marketplace.recurrence incluem um trabalho hipotético a mais: por isso o "- 1" nelas.
+    As sequências (semanas e mesmo horário) já contam a semana do trabalho, então são as reais.
     """
     r = await conn.fetchrow(
-        """select r.month_jobs - 1 as month_jobs, r.week_streak, l.max_jobs_month, l.max_consecutive_weeks, l.warn_before
-             from marketplace.recurrence($1::uuid, $2::uuid, $3) r cross join marketplace.rules l""",
-        professional_id, tenant_id, work_date)
-    near_month = r["month_jobs"] >= r["max_jobs_month"] - r["warn_before"]
-    near_weeks = r["week_streak"] >= r["max_consecutive_weeks"]
-    if not (near_month or near_weeks):
+        """select r.week_jobs - 1 as week_jobs, r.jobs_30d - 1 as jobs_30d, r.jobs_90d - 1 as jobs_90d,
+                  r.week_streak, r.slot_streak, l.*
+             from marketplace.recurrence($1::uuid, $2::uuid, $3, $4) r cross join marketplace.rules l""",
+        professional_id, tenant_id, work_date, start_time)
+    checks = [
+        ("week_jobs", "max_jobs_week", "{n} de {m} trabalhos permitidos na semana"),
+        ("jobs_30d", "max_jobs_30d", "{n} de {m} trabalhos permitidos em 30 dias"),
+        ("jobs_90d", "max_jobs_90d", "{n} de {m} trabalhos permitidos em 90 dias"),
+        ("week_streak", "max_consecutive_weeks", "{n} de {m} semanas seguidas permitidas"),
+        ("slot_streak", "max_same_slot_streak", "{n} de {m} vezes seguidas no mesmo dia e horário"),
+    ]
+    near = [(key, text.format(n=r[key], m=r[lim])) for key, lim, text in checks
+            if r[key] >= float(r["warn_ratio"]) * r[lim]]
+    if not near:
         return
-    month = work_date.strftime("%m/%Y")
-    if not await inbox.once(f"recurrence:{professional_id}:{tenant_id}:{month}:{int(near_month)}{int(near_weeks)}",
-                            conn=conn):
+    week = work_date.isocalendar()
+    dedupe = f"recurrence:{professional_id}:{tenant_id}:{week.year}-{week.week}:{','.join(k for k, _ in near)}"
+    if not await inbox.once(dedupe, conn=conn):
         return
     who = await conn.fetchval("select matching.display_name($1::uuid)", professional_id)
-    parts = []
-    if near_month:
-        parts.append(f"{r['month_jobs']} de {r['max_jobs_month']} trabalhos permitidos em {month}")
-    if near_weeks:
-        parts.append(f"o limite de {r['max_consecutive_weeks']} semanas seguidas")
     await inbox.add(await inbox.company_staff(conn, tenant_id, team_id=team_id, branch_id=branch_id),
                     kind="recurrence_near_limit", tenant_id=tenant_id, path="/vagas", conn=conn, push=False,
                     title=f"{who} está perto do limite com a sua empresa",
-                    body=f"{who} chegou a {' e a '.join(parts)}. O limite mantém o trabalho eventual e protege a sua "
-                         "empresa. Se a demanda é fixa, vale ter alguém fixo na equipe.")
+                    body=f"{who} chegou a {'; '.join(t for _, t in near)}. Os limites mantêm o trabalho eventual e "
+                         "protegem a sua empresa. Se a demanda se repete, o caminho é ter alguém na equipe, com "
+                         "carteira: fixo ou intermitente.")
 
 
 @router.post("/opportunities/{opportunity_id}/accept", status_code=201)
@@ -246,7 +251,8 @@ async def accept(opportunity_id: UUID, claims: dict = Depends(current_claims)):
                         body=f"Trabalho confirmado para {g['work_date'].strftime('%d/%m')} às "
                              f"{g['start_time'].strftime('%H:%M')}.",
                         data={"opportunity_id": str(opportunity_id), "engagement_id": str(eid)})
-        await recurrence_notice(conn, claims["sub"], g["tenant_id"], g["work_date"], g["team_id"], g["branch_id"])
+        await recurrence_notice(conn, claims["sub"], g["tenant_id"], g["work_date"], g["start_time"],
+                                g["team_id"], g["branch_id"])
     return {"engagement_id": str(eid), "undo_seconds": 300}
 
 
@@ -498,7 +504,8 @@ async def decide(tenant_id: UUID, application_id: UUID, body: DecisionIn, claims
                           subject=f"Você foi escolhido: {o['title']}", cta="Ver o trabalho", mandatory=False,
                           body=f"Trabalho confirmado para {o['work_date'].strftime('%d/%m')} às "
                                f"{o['start_time'].strftime('%H:%M')} em {o['city']}. O endereço completo está no app.")
-        await recurrence_notice(c, str(a["professional_id"]), tenant_id, o["work_date"], o["team_id"], o["branch_id"])
+        await recurrence_notice(c, str(a["professional_id"]), tenant_id, o["work_date"], o["start_time"],
+                                o["team_id"], o["branch_id"])
     return {"ok": True, "engagement_id": str(eid)}
 
 
@@ -556,7 +563,9 @@ async def engagement_action(tenant_id: UUID, engagement_id: UUID, body: Engageme
     return {"ok": True}
 
 
-# ---------------------------------------------------------------- escala -> vagas (o diferencial do anexo)
+# ---------------------------------------------------------------- escala -> marketplace
+# Facilitação opcional: a empresa leva os dados de uma lacuna para o marketplace sem redigitar. A escala e o
+# marketplace são produtos separados (docs/estudo-escala-e-marketplace.md).
 class GapsIn(BaseModel):
     dates: list[date] | None = None
     area_id: int | None = None

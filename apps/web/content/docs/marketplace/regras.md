@@ -41,12 +41,19 @@ Nada disso muda a posição da pessoa nas próximas vagas. A Tavat não usa taxa
 
 Para o trabalho continuar eventual, o mesmo profissional pode trabalhar para a mesma empresa até:
 
-- **8 vezes no mesmo mês**;
-- **3 semanas seguidas**.
+| Janela | Limite |
+|---|---|
+| Na mesma semana (segunda a domingo) | **2 trabalhos** |
+| Em qualquer período de 30 dias | **6 trabalhos** |
+| Em qualquer período de 90 dias | **18 trabalhos** |
+| Semanas seguidas com trabalho | **3 semanas**, depois uma semana de pausa |
+| Mesmo dia da semana e horário seguidos (ex.: todo sábado às 10h) | **3 vezes** |
 
-Ao chegar no limite, as vagas daquela empresa deixam de aparecer para a pessoa até o mês virar ou até uma semana de
-intervalo. A empresa recebe um aviso quando alguém chega perto do limite. Se a demanda é fixa, o caminho é ter alguém
-na equipe.
+"Mesma empresa" é a conta da empresa na Tavat, com todas as suas unidades.
+
+Acima de um limite, as vagas daquela empresa deixam de aparecer para a pessoa até a janela passar. A empresa recebe um
+aviso quando alguém chega a 80% de um limite. Se a demanda se repete, o caminho é ter alguém na equipe, com carteira:
+fixo ou intermitente.
 
 ## Diária mínima
 

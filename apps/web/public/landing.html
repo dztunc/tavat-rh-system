@@ -620,7 +620,7 @@ $('pReset').onclick=()=>{$('pReg').value='0';$('pArea').value='0';pSel=new Set([
 
 /* ---------- conteúdo fixo em listas ---------- */
 $('steps').innerHTML=[['Cadastre as equipes','Horário e quantas pessoas cada função precisa por dia.'],['Importe o time','Planilha ou API. A escala 5x2 sai pronta para revisar.'],['Aprove até o dia 25','Folgas, domingos e feriados checados contra a CLT.'],['Publique as lacunas','Viram vagas avulsas ou recorrentes, com contrato e recibo.']].map(([t,d],i)=>`<div class="st"><b>${i+1}</b><h3>${t}</h3><p>${d}</p></div>`).join('');
-$('perks').innerHTML=[['Diária combinada antes de aceitar','Você vê o valor, o local e o horário antes de topar, e recebe no Pix.'],['Todo sábado garantido','Pegue um dia só ou uma recorrência de meses. Não pode ir? Libera a data sem perder as outras.'],['Perto de casa','Vagas filtradas pela sua função, seus dias livres e a distância.']].map(([t,d])=>`<div><h3>${t}</h3><p>${d}</p></div>`).join('');
+$('perks').innerHTML=[['Diária combinada antes de aceitar','Você vê o valor, o local e o horário antes de topar, e recebe no Pix.'],['Você escolhe cada trabalho','Aceite só o que quiser. Recusar ou deixar passar não tira você da fila das próximas vagas.'],['Perto de casa','Vagas filtradas pela sua função, seus dias livres e a distância.']].map(([t,d])=>`<div><h3>${t}</h3><p>${d}</p></div>`).join('');
 $('laws').innerHTML=[['Autonomia de verdade','O profissional escolhe os chamados e pode recusar sem punição.'],['Sem fraude na folga','A empresa onde a pessoa tem carteira fica bloqueada para ela como freela.'],['Descanso protegido','2 folgas por semana, regra de domingos e limite de horas semanais checados na escala.']].map(([t,d])=>`<li><strong>${t}</strong>${d}</li>`).join('');
 
 

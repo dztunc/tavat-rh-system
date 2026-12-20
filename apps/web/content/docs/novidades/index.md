@@ -9,8 +9,9 @@ owner: time de Produto
 
 ## 20/12 · Marketplace · Regras de intermediação
 
-- Limite de trabalhos do mesmo profissional com a mesma empresa: 8 por mês e 3 semanas seguidas. A empresa recebe um
-  aviso quando alguém chega perto.
+- Limites de trabalhos do mesmo profissional com a mesma empresa: 2 por semana, 6 em 30 dias, 18 em 90 dias,
+  3 semanas seguidas e 3 vezes seguidas no mesmo dia e horário. A empresa recebe um aviso a partir de 80% de um
+  limite. Termos de uso 2.1.
 - Diária mínima no perfil do profissional, com a opção de não ver vagas abaixo dela.
 - Campo **Orientações do local** na vaga, e vagas da escala com o título do serviço e do dia.
 - Termos de uso 2.0 (o marketplace como intermediação). Todos aceitam de novo no próximo acesso.

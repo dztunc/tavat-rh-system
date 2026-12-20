@@ -33,8 +33,8 @@ trabalho vai direto para Trabalhos, com o endereço completo.
 - **Não posso**: a vaga some do seu feed e você não recebe mais aviso dela.
 - **Desfazer**: até 5 minutos depois de aceitar, sem penalidade. Depois disso, vale a regra de cancelamento.
 - Você não consegue aceitar dois trabalhos no mesmo horário.
-- Com a mesma empresa, o limite é de 8 trabalhos por mês e 3 semanas seguidas. Isso mantém o trabalho eventual; as
-  vagas dela voltam no mês seguinte ou depois de uma semana de intervalo.
+- Com a mesma empresa há limites: 2 trabalhos por semana, 6 em 30 dias, 18 em 90 dias, 3 semanas seguidas e 3 vezes
+  seguidas no mesmo dia e horário. Isso mantém o trabalho eventual; as vagas dela voltam quando a janela passa.
 
 ## Diária mínima
 

@@ -7,6 +7,15 @@ updated: 2026-12-20
 owner: time de Produto
 ---
 
+## 20/12 · Equipe · Ponto dos colaboradores
+
+- A empresa liga o ponto em **Equipe › Ponto**. O colaborador marca entrada, intervalo e saída no app, com a hora
+  do servidor e um comprovante, a até 200 m da unidade.
+- O gerente compara o realizado com a escala: atrasos, saídas antecipadas, faltas e tempo a mais. Marcações fora
+  do raio e pedidos de correção ficam para ele aprovar; a marcação original nunca é apagada.
+- Espelho do mês assinado no app e exportação para a folha em CSV.
+- É controle de presença, não ponto oficial: a empresa segue com o registro de ponto dela.
+
 ## 20/12 · Marketplace · Chegada, faltas, cancelamentos e reserva paga
 
 - Chegada pela localização (até 200 m da unidade) ou pelo código de 4 dígitos que a vaga mostra ao gerente.

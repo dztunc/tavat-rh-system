@@ -9,6 +9,7 @@ import { CompanyOpportunities } from "@/components/marketplace";
 import { ProfessionalApp } from "@/components/pro";
 import { PlanBanner, Planner } from "@/components/planner";
 import { MySchedule, SchedulesPanel } from "@/components/schedules";
+import { CompanyAttendance, MyAttendance, useMyAttendance } from "@/components/attendance";
 import { PendingTerms, SecurityModal, type PendingLegal } from "@/components/account";
 import { BillingPanel, EmployeeEditModal, MembersPanel } from "@/components/company-admin";
 import { NotificationBell } from "@/components/notifications";
@@ -155,7 +156,7 @@ export default function Home() {
   );
 }
 
-type CompanyTab = "planner" | "schedules" | "assistant" | "vagas" | "people" | "import" | "org" | "users" | "billing" | "verification";
+type CompanyTab = "planner" | "schedules" | "assistant" | "attendance" | "vagas" | "people" | "import" | "org" | "users" | "billing" | "verification";
 
 /* Páginas da empresa: endereço, rótulo, ícone, grupo do menu e descrição. */
 const PAGES: Record<CompanyTab, { slug: string; label: string; icon: NavItem["icon"]; group: string; desc: string }> = {
@@ -165,6 +166,8 @@ const PAGES: Record<CompanyTab, { slug: string; label: string; icon: NavItem["ic
     desc: "Rascunhos e escalas publicadas de cada equipe, com as regras da CLT conferidas." },
   assistant: { slug: "assistente", label: "Assistente", icon: "spark", group: "ESCALA",
     desc: "Peça ajustes na escala em português. Nada é publicado sem a sua revisão." },
+  attendance: { slug: "ponto", label: "Ponto", icon: "clock", group: "EQUIPE",
+    desc: "Marcações do app comparadas com a escala publicada. Controle de presença, não ponto oficial." },
   people: { slug: "colaboradores", label: "Colaboradores", icon: "team", group: "EQUIPE",
     desc: "Quem é da empresa, em que equipe está e se já tem acesso ao app." },
   import: { slug: "importar", label: "Importar CSV", icon: "upload", group: "EQUIPE",
@@ -186,9 +189,9 @@ const SLUG_TAB: Record<string, CompanyTab> = Object.fromEntries(
 
 /* O que cada papel da empresa vê. */
 const VIEWS: Record<Exclude<Role, "employee">, CompanyTab[]> = {
-  tenant_admin: ["planner", "schedules", "assistant", "people", "import", "org", "vagas", "verification", "users", "billing"],
-  hr: ["planner", "schedules", "assistant", "people", "import", "org", "vagas", "users"],
-  manager: ["schedules", "assistant", "people", "vagas"],
+  tenant_admin: ["planner", "schedules", "assistant", "attendance", "people", "import", "org", "vagas", "verification", "users", "billing"],
+  hr: ["planner", "schedules", "assistant", "attendance", "people", "import", "org", "vagas", "users"],
+  manager: ["schedules", "assistant", "attendance", "people", "vagas"],
   it: ["users", "org"],
   finance: ["billing"],
   buyer: ["vagas", "schedules"],
@@ -226,6 +229,7 @@ function CompanyShell({ role, tenantId, tenantName, page, userName, spaces, spac
       {tab === "vagas" && <>
         <CompanyVerifiedNotice tenantId={tenantId} onGo={tabs.includes("verification") ? () => go("verification") : undefined} />
         <CompanyOpportunities tenantId={tenantId} /></>}
+      {tab === "attendance" && <CompanyAttendance tenantId={tenantId} canConfigure={isHr(role)} />}
       {tab === "people" && <EmployeeList tenantId={tenantId} canInvite={tabs.includes("import")} canEdit={isHr(role)} />}
       {tab === "import" && <ImportCsv tenantId={tenantId} onDone={() => go("people")} />}
       {tab === "org" && <OrgTree tenantId={tenantId} />}
@@ -237,11 +241,23 @@ function CompanyShell({ role, tenantId, tenantName, page, userName, spaces, spac
 }
 
 function EmployeeView() {
+  const att = useMyAttendance();
+  const [tab, setTab] = useState<"ponto" | "escala">("ponto");
+  const hasPonto = !!att.data?.length;
+  const show = hasPonto ? tab : "escala";
   return (
     <>
-      <h1>Minha escala</h1>
-      <p className="muted" style={{ margin: "4px 0 16px" }}>Dias de trabalho e folgas publicados pela sua empresa.</p>
-      <MySchedule />
+      <h1>{show === "ponto" ? "Meu ponto" : "Minha escala"}</h1>
+      {hasPonto && (
+        <div className="row" style={{ margin: "8px 0" }} role="group" aria-label="Seções">
+          <button className={`chip${show === "ponto" ? " on" : ""}`} aria-pressed={show === "ponto"} onClick={() => setTab("ponto")}>Ponto</button>
+          <button className={`chip${show === "escala" ? " on" : ""}`} aria-pressed={show === "escala"} onClick={() => setTab("escala")}>Escala</button>
+        </div>
+      )}
+      {show === "ponto" ? <MyAttendance data={att.data!} reload={att.reload} /> : <>
+        <p className="muted" style={{ margin: "4px 0 16px" }}>Dias de trabalho e folgas publicados pela sua empresa.</p>
+        <MySchedule />
+      </>}
     </>
   );
 }

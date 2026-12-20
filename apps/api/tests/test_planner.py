@@ -37,6 +37,24 @@ def test_scenarios_math_and_clt():
     assert out["hours_per_person"] == {"before_6x1": 44.0, "after_5x2": 40.0}
 
 
+def test_custo_de_fechar_a_escala_sem_freela():
+    roles = _roles()
+    roles[0].monthly_salary = 2200.0                                         # Vendas
+    out = plan(roles, PlanParams(date(2027, 2, 1), date(2027, 2, 28), charges_pct=70))
+    c = next(r for r in out["roles"] if r["name"] == "Vendas")["scenarios"]["closing"]
+    assert c["gap_shifts"] == 37 * 4 and c["gap_hours"] == 37 * 4 * 8
+    assert c["hire"] == {"people": 8, "cost": round(8 * 2200 * 1.7, 2)}       # 37 turnos/semana ÷ 5 dias
+    hourly = 2200 / 220
+    assert c["intermittent"]["cost"] == pytest.approx(37 * 4 * 8 * hourly * (1 + 1/12 + 1/9 + 1/6) * 1.28, abs=0.01)
+    assert c["overtime"]["cost"] == pytest.approx(37 * 4 * 8 * hourly * 1.5 * 1.28, abs=0.01)
+    assert c["overtime"]["habitual"]
+    # Sem salário informado, a função não tem custo, e o total avisa que está incompleto.
+    caixa = next(r for r in out["roles"] if r["name"] == "Caixa")["scenarios"]["closing"]
+    assert caixa["hire"]["cost"] is None and caixa["hire"]["people"] == 1
+    assert out["closing"]["complete"] is False and out["closing"]["hire"] == c["hire"]["cost"]
+    assert "estimated_cost" not in next(r for r in out["roles"] if r["name"] == "Vendas")["scenarios"]["covered"]
+
+
 def test_preferred_days_concentrate_gaps():
     out = plan(_roles(), PlanParams(date(2027, 2, 1), date(2027, 2, 28), preferred_gap_days={6}))
     for r in out["roles"]:
@@ -55,9 +73,11 @@ def test_clt_validator_catches_violations():
 @pytest.mark.asyncio(loop_scope="session")
 async def test_api_simulate_and_apply(client, h):
     r = await client.post(f"/tenants/{TENANT_A}/branches/{BRANCH}/plans", headers=h("rh_a"),
-                          json={"month": "2027-02", "preferred_gap_days": [6]})
+                          json={"month": "2027-02", "preferred_gap_days": [6],
+                                "monthly_salary": {VENDAS: 2200}, "charges_pct": 80})
     assert r.status_code == 201, r.text
     body = r.json()
+    assert body["closing"]["hire"] > 0 and body["assumptions"]["charges_pct"] == 80
     assert body["valid"] and {x["name"] for x in body["roles"]} == {"Vendas", "Caixa", "Entrega de veículos", "Recepção"}
     assert body["totals"]["rotation"]["gap_shifts"] == 43 * 4
     pid = body["id"]

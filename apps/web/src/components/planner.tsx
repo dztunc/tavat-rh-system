@@ -12,18 +12,24 @@ type Scen = { need_shifts: number; covered_shifts: number; gap_shifts: number; g
   gap_shifts_per_week: number; coverage_pct: number; gap_by_weekday: Record<string, number>; days: DayM[];
   grid: { id: string; name: string; days: Record<string, "work" | "off" | "absence"> }[]; checks: Check[]; valid: boolean };
 type Covered = { vacancies: { date: string; slots: number; hours: number }[]; vacancy_shifts: number;
-  vacancy_hours: number; estimated_cost: number | null; valid: boolean };
-type Role = { key: string; name: string; people: number; daily_rate: number | null; engine_status: string;
-  scenarios: { simple: Scen; rotation: Scen; covered: Covered } };
+  vacancy_hours: number; valid: boolean };
+/** Custo de cobrir as pendências com as formas internas (o marketplace não fecha o mês planejado). */
+type Closing = { gap_shifts: number; gap_hours: number; people_now: number;
+  hire: { people: number; cost: number | null }; intermittent: { hours: number; cost: number | null };
+  overtime: { hours: number; uncovered_hours: number; cost: number | null; habitual: boolean } };
+type Role = { key: string; name: string; people: number; daily_rate: number | null; monthly_salary?: number | null;
+  engine_status: string; scenarios: { simple: Scen; rotation: Scen; covered: Covered; closing?: Closing } };
 type Totals = { need_shifts: number; gap_shifts: number; gap_hours: number; coverage_pct: number };
 type Plan = { id: string; status?: string; valid: boolean; roles: Role[];
   totals: { simple: Totals; rotation: Totals; covered: Totals };
+  closing?: { hire: number; intermittent: number; overtime: number; hire_people: number; complete: boolean };
+  assumptions?: { charges_pct: number };
   hours_per_person: { before_6x1: number; after_5x2: number };
   params: { shift_start: string; shift_end: string; shift_hours: number; simple_closed_day: number; preferred_gap_days: number[] } };
 type Cand = { id: string; full_name: string; team: string; branch: string; schedule_status: string; spare: number };
 type Decision = { source: "marketplace" | "internal" | "none"; slots: number; employee_ids: string[] };
 
-const SCEN = [["simple", "5x2 simples"], ["rotation", "Revezamento"], ["covered", "Custo das lacunas"]] as const;
+const SCEN = [["simple", "5x2 simples"], ["rotation", "Revezamento"], ["covered", "Custo de fechar a escala"]] as const;
 const RULE: Record<string, string> = {
   "5x2": "Duas folgas por semana", jornada_semanal: "Jornada semanal", jornada_diaria: "Jornada diária",
   intervalo: "Intervalo de almoço", interjornada: "Descanso entre turnos (11 h)", dias_seguidos: "Dias seguidos",
@@ -38,7 +44,8 @@ export function Planner({ tenantId }: { tenantId: string }) {
     shift_hours: 8, break_minutes: 60, weekly_hours_limit: 44, previous_weekly_hours: 44, simple_closed_day: 6,
     preferred: new Set<number>() });
   const [demand, setDemand] = useState<Record<string, number>>({});
-  const [rates, setRates] = useState<Record<string, number | "">>({});
+  const [salaries, setSalaries] = useState<Record<string, number | "">>({});
+  const [charges, setCharges] = useState(70);
   const [result, setResult] = useState<Plan | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -53,7 +60,7 @@ export function Planner({ tenantId }: { tenantId: string }) {
   useEffect(() => {
     if (!branch) return;
     setDemand(Object.fromEntries(branch.teams.map((t) => [t.id, t.people])));
-    setRates(Object.fromEntries(branch.teams.map((t) => [t.id, t.daily_rate ?? ""])));
+    setSalaries(Object.fromEntries(branch.teams.map((t) => [t.id, ""])));
     setResult(null);
   }, [branch]);
 
@@ -68,7 +75,8 @@ export function Planner({ tenantId }: { tenantId: string }) {
         previous_weekly_hours: f.previous_weekly_hours, simple_closed_day: f.simple_closed_day,
         preferred_gap_days: [...f.preferred],
         demand: Object.fromEntries(branch.teams.filter((t) => t.people).map((t) => [t.id, Object.fromEntries(open.map((d) => [d, demand[t.id] ?? t.people]))])),
-        daily_rate: Object.fromEntries(Object.entries(rates).filter(([, v]) => v !== "")),
+        monthly_salary: Object.fromEntries(Object.entries(salaries).filter(([, v]) => v !== "" && v > 0)),
+        charges_pct: charges,
       }) });
       setResult(r);
     } catch (e) { setMsg(errMsg(e)); } finally { setBusy(false); }
@@ -121,17 +129,24 @@ export function Planner({ tenantId }: { tenantId: string }) {
         {branch && (
           <div className="scroll">
             <table className="tbl">
-              <thead><tr><th>Função</th><th>Pessoas</th><th>Precisa por dia</th><th>Valor por dia (referência)</th></tr></thead>
+              <thead><tr><th>Função</th><th>Pessoas</th><th>Precisa por dia</th><th>Salário mensal (R$)</th></tr></thead>
               <tbody>{branch.teams.filter((t) => t.people).map((t) => (
                 <tr key={t.id}>
                   <td><b>{t.name}</b></td><td>{t.people}</td>
                   <td><input className="input" style={{ width: 90 }} type="number" min={0} value={demand[t.id] ?? t.people}
                     onChange={(e) => setDemand({ ...demand, [t.id]: +e.target.value })} aria-label={`Pessoas por dia em ${t.name}`} /></td>
-                  <td><input className="input" style={{ width: 110 }} type="number" min={0} step="5" value={rates[t.id] ?? ""}
-                    onChange={(e) => setRates({ ...rates, [t.id]: e.target.value === "" ? "" : +e.target.value })} aria-label={`Valor por dia de ${t.name}`} /></td>
+                  <td><input className="input" style={{ width: 120 }} type="number" min={0} step="50" value={salaries[t.id] ?? ""}
+                    placeholder="opcional"
+                    onChange={(e) => setSalaries({ ...salaries, [t.id]: e.target.value === "" ? "" : +e.target.value })} aria-label={`Salário mensal de ${t.name}`} /></td>
                 </tr>))}
               </tbody>
             </table>
+            <div className="row small muted" style={{ marginTop: 8, alignItems: "center" }}>
+              <span>O salário é usado só para estimar o custo de fechar a escala (contratar, intermitente ou hora extra).</span>
+              <label className="row" style={{ gap: 6, alignItems: "center" }}>Encargos e benefícios na contratação (%)
+                <input className="input" style={{ width: 80 }} type="number" min={0} max={200} value={charges}
+                  onChange={(e) => setCharges(+e.target.value)} /></label>
+            </div>
           </div>
         )}
         <Alert>{msg}</Alert>
@@ -156,10 +171,13 @@ function PlanResult({ tenantId, plan, onApplied }: { tenantId: string; plan: Pla
         <ScenCard title="5x2 simples" sub={`Todos folgam ${closed} e domingo`} t={t.simple} active={scen === "simple"} onClick={() => setScen("simple")} />
         <ScenCard title="Revezamento" sub={plan.params.preferred_gap_days.length ? `Lacunas em ${plan.params.preferred_gap_days.map((d) => WD[d]).join(", ")}` : "Folgas distribuídas na semana"} t={t.rotation} active={scen === "rotation"} onClick={() => setScen("rotation")} />
         <div className={`scen ${scen === "covered" ? "on" : ""}`} onClick={() => setScen("covered")} role="button" tabIndex={0}>
-          <span className="lbl">Custo das lacunas</span>
+          <span className="lbl">Custo de fechar a escala</span>
           <b className="big">{t.rotation.gap_shifts}</b>
           <small>turnos sem cobertura · {t.rotation.gap_hours.toLocaleString("pt-BR")} h</small>
-          <small>{brl(plan.roles.reduce((s, r) => s + (r.scenarios.covered.estimated_cost ?? 0), 0))} se resolvidas com trabalhos pontuais (valor + 15%)</small>
+          {plan.closing && plan.closing.hire ? (
+            <small>Contratar {plan.closing.hire_people}: {brl(plan.closing.hire)} · intermitente: {brl(plan.closing.intermittent)} ·
+              hora extra: {brl(plan.closing.overtime)}{plan.closing.complete ? "" : " (sem o salário de alguma função)"}</small>
+          ) : <small>Informe o salário das funções para comparar contratar, intermitente e hora extra</small>}
         </div>
       </div>
       <div className="card">
@@ -206,11 +224,12 @@ function RoleGrid({ role, scen }: { role: Role; scen: "simple" | "rotation" | "c
     <>
       <p className="muted small" style={{ margin: "10px 0" }}>
         {covered
-          ? `${role.scenarios.covered.vacancy_shifts} turnos sem cobertura (${role.scenarios.covered.vacancy_hours} h). O custo estimado considera resolvê-los com trabalhos pontuais.`
+          ? `${role.scenarios.covered.vacancy_shifts} turnos sem cobertura (${role.scenarios.covered.vacancy_hours} h). Abaixo, quanto custa fechá-los com a equipe.`
           : s.gap_shifts
             ? `${s.gap_shifts} turnos pendentes (${s.gap_hours} h), ${s.gap_shifts_per_week} por semana: ${byWd.map(([d, n]) => `${d} ${n}`).join(" · ")}.`
             : "Atendimento completo, sem pendências."}
       </p>
+      {covered && <ClosingTable c={role.scenarios.closing} />}
       <div className="scroll">
         <table className="grid">
           <thead><tr><th className="name">{role.name}</th>{s.days.map((d) => <th key={d.date} className={weekday(d.date) === "Dom" ? "sun" : ""}><small>{weekday(d.date)}</small>{d.date.slice(8)}</th>)}</tr></thead>
@@ -236,6 +255,30 @@ function RoleGrid({ role, scen }: { role: Role; scen: "simple" | "rotation" | "c
       </div>
       <p className="legend small muted"><span className="cell work">T</span> trabalha <span className="cell off">F</span> folga <span className="cell absence">A</span> férias {covered && <><span className="cell vac">n</span> turnos sem cobertura</>}</p>
     </>
+  );
+}
+
+function ClosingTable({ c }: { c?: Closing }) {
+  if (!c) return <p className="muted small">Simule de novo para ver o custo de fechar a escala.</p>;
+  if (!c.gap_shifts) return <Alert kind="ok">Sem pendências: a equipe atual fecha a escala.</Alert>;
+  const v = (n: number | null) => (n == null ? "informe o salário" : brl(n));
+  return (
+    <div className="scroll" style={{ marginBottom: 10 }}>
+      <table className="tbl">
+        <thead><tr><th>Forma de fechar</th><th>Quanto</th><th>Custo no mês</th><th>Observação</th></tr></thead>
+        <tbody>
+          <tr><td><b>Contratar</b></td><td>{c.hire.people} pessoa(s) na 5x2</td><td>{v(c.hire.cost)}</td>
+            <td className="small muted">Resolve de vez. Salário + encargos e benefícios.</td></tr>
+          <tr><td><b>Módulo intermitente</b></td><td>{c.intermittent.hours.toLocaleString("pt-BR")} h convocadas</td><td>{v(c.intermittent.cost)}</td>
+            <td className="small muted">CLT 452-A: paga só as horas convocadas, com 13º, férias + 1/3 e DSR proporcionais, INSS e FGTS.</td></tr>
+          <tr><td><b>Hora extra</b></td><td>{c.overtime.hours.toLocaleString("pt-BR")} h</td><td>{v(c.overtime.cost)}</td>
+            <td className="small muted">Até 2 h por pessoa por dia.{c.overtime.uncovered_hours ? ` ${c.overtime.uncovered_hours.toLocaleString("pt-BR")} h não cabem nesse limite.` : ""}
+              {c.overtime.habitual ? " Toda semana vira hora extra habitual, com risco trabalhista." : ""}</td></tr>
+        </tbody>
+      </table>
+      <p className="muted small" style={{ marginTop: 6 }}>Estimativa para comparar as formas; o cálculo da folha é do contador.
+        Trabalho pontual no marketplace não entra aqui: ele é para o imprevisto, não para fechar o mês.</p>
+    </div>
   );
 }
 

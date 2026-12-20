@@ -7,6 +7,13 @@ updated: 2026-12-20
 owner: time de Produto
 ---
 
+## 20/12 · Planejamento · Custo de fechar a escala
+
+- O cartão "Custo das lacunas" virou **Custo de fechar a escala**: compara contratar, módulo intermitente e hora
+  extra para as pendências do mês, a partir do salário de cada função.
+- O trabalho pontual do marketplace saiu dessa conta: ele é para o imprevisto, não para fechar o mês.
+- Os valores são estimativas para comparar; o cálculo da folha é do contador.
+
 ## 20/12 · Escalas · Formas de resolver cada lacuna
 
 - Clique na cobertura em vermelho de um dia para ver as formas de resolver a lacuna, com as internas primeiro:

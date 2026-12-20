@@ -25,7 +25,20 @@ Para cada equipe (função) da unidade, a Tavat calcula:
 |---|---|
 | **Simples** | Todos folgam no mesmo dia, além dos dias em que a loja fecha. Fácil de entender, cobre pouco. |
 | **Revezamento** | O motor espalha as folgas para cobrir mais dias. Você pode indicar dias preferidos para as lacunas. |
-| **Custo das lacunas** | Quantos turnos ficam sem cobertura no revezamento e quanto custariam se resolvidos com trabalhos pontuais (valor + 15%), como referência. |
+| **Custo de fechar a escala** | Quantos turnos ficam sem cobertura no revezamento e quanto custa fechá-los com a própria equipe: contratar, módulo intermitente ou hora extra. |
+
+## Custo de fechar a escala
+
+Com o salário mensal de cada função, a Tavat compara três formas de cobrir as pendências do mês:
+
+| Forma | Como a Tavat estima |
+|---|---|
+| **Contratar** | Pessoas na 5x2 para a semana com mais pendências (turnos da semana ÷ 5), com salário mais encargos e benefícios (padrão 70%, você ajusta). |
+| **Módulo intermitente** (CLT, art. 452-A) | Horas pendentes × salário-hora (salário ÷ 220), com 13º, férias + 1/3 e DSR proporcionais, mais INSS patronal e FGTS (28%). |
+| **Hora extra** | Horas pendentes × salário-hora × 1,5, mais INSS patronal e FGTS. Avisa quando passa de 2 h extras por pessoa por dia e quando vira hora extra toda semana (habitual). |
+
+Os valores são estimativas para comparar as formas, não cálculo de folha: confirme com o contador. Trabalho
+pontual no marketplace não entra nessa conta, porque ele serve para o imprevisto, não para fechar o mês planejado.
 
 ## O que você informa
 
@@ -40,7 +53,8 @@ Para cada equipe (função) da unidade, a Tavat calcula:
 | Dia de folga no cenário simples | sábado |
 | Dias preferidos para lacunas | nenhum |
 | Pessoas necessárias por equipe e dia | todas da equipe |
-| Diária por equipe | a das regras da equipe |
+| Salário mensal por equipe | opcional; sem ele, a função fica sem custo |
+| Encargos e benefícios na contratação | 70% |
 
 ## Validação CLT
 

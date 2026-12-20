@@ -43,6 +43,8 @@ class PlanIn(BaseModel):
     preferred_gap_days: list[int] = Field(default_factory=list)
     demand: dict[str, dict[int, int]] = Field(default_factory=dict, description="team_id -> {dia: pessoas}")
     daily_rate: dict[str, float] = Field(default_factory=dict, description="team_id -> diária")
+    monthly_salary: dict[str, float] = Field(default_factory=dict, description="team_id -> salário mensal")
+    charges_pct: float = Field(70.0, ge=0, le=200, description="encargos e benefícios na contratação (%)")
 
 
 @router.get("/tenants/{tenant_id}/entitlements")
@@ -117,12 +119,14 @@ async def simulate(tenant_id: UUID, branch_id: UUID, body: PlanIn, claims: dict 
         rate = body.daily_rate.get(str(t["id"]))
         if rate is None and t["marketplace_daily_rate"] is not None:
             rate = float(t["marketplace_daily_rate"])
-        roles.append(RoleInput(str(t["id"]), t["name"], people, body.demand.get(str(t["id"])), rate))
+        salary = body.monthly_salary.get(str(t["id"]))
+        roles.append(RoleInput(str(t["id"]), t["name"], people, body.demand.get(str(t["id"])), rate,
+                               salary if salary and salary > 0 else None))
     if not roles:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Esta unidade não tem equipes com colaboradores ativos")
     params = PlanParams(start, end, open_days, body.shift_start, body.shift_hours, body.break_minutes,
                         body.weekly_hours_limit, body.previous_weekly_hours, body.simple_closed_day,
-                        set(body.preferred_gap_days), rules)
+                        set(body.preferred_gap_days), rules, charges_pct=body.charges_pct)
     result = await asyncio.to_thread(plan, roles, params)
     async with user_tx(claims) as conn:
         pid = await conn.fetchval(

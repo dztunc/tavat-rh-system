@@ -10,8 +10,12 @@ Cenários (por função):
 - rotation: 5x2 com revezamento (motor CP-SAT). As folgas são distribuídas para cobrir o máximo;
             o que não cabe na capacidade da equipe fica pendente (turnos e horas). Pode concentrar
             as pendências nos dias que a empresa prefere cobrir com vagas (ex.: sábados).
-- covered:  revezamento + vagas. Cada pendência vira vaga: remanejamento interno (alguém da empresa
-            que tem sobra naquele dia) ou marketplace (profissional avulso).
+- covered:  as pendências do revezamento, dia a dia (o que a empresa decide como resolver ao aplicar).
+
+Custo de fechar a escala (closing): compara as formas internas de cobrir as pendências do revezamento:
+contratar, módulo intermitente e hora extra. O trabalho pontual do marketplace não entra aqui: ele é para o
+imprevisto, não para fechar o mês planejado (docs/estudo-escala-e-marketplace.md, 5.3). Valores são estimativas
+com premissas simples, para comparar ordens de grandeza; o cálculo da folha é do contador.
 
 Toda escala passa pelo validador CLT abaixo antes de ser mostrada.
 """
@@ -40,7 +44,8 @@ class RoleInput:
     name: str                                 # ex.: "Vendas"
     employees: list[EmployeeInput]
     demand: dict[int, int] | None = None      # pessoas por dia da semana; padrão = todos em todo dia aberto
-    daily_rate: float | None = None           # diária oferecida no marketplace
+    daily_rate: float | None = None           # referência de diária (rascunhos de vaga, se a empresa escolher)
+    monthly_salary: float | None = None       # salário mensal da função, para o custo de fechar a escala
 
 
 @dataclass
@@ -57,6 +62,7 @@ class PlanParams:
     preferred_gap_days: set[int] = field(default_factory=set)   # onde concentrar as pendências
     rules: Rules = field(default_factory=Rules)
     time_limit_s: float = 8.0
+    charges_pct: float = 70.0                 # encargos e benefícios sobre o salário na contratação (%)
 
     @property
     def shift_end(self) -> time:
@@ -214,6 +220,43 @@ def _rotation(role: RoleInput, p: PlanParams, demand: dict[int, int]) -> tuple[s
     return res.status, res.work
 
 
+# Premissas do custo de fechar a escala (estimativa, não cálculo de folha).
+HOURS_PER_MONTH = 220                         # divisor do salário-hora para 44 h semanais
+INTERMITTENT_PROPORTIONAL = 1 + 1 / 12 + 1 / 12 * 4 / 3 + 1 / 6   # 13º, férias + 1/3 e DSR pagos a cada período
+EMPLOYER_TAXES = 0.28                         # INSS patronal (20%) + FGTS (8%), sem RAT e terceiros
+OVERTIME_PREMIUM = 1.5                        # hora extra com 50% (domingos e feriados pagam em dobro)
+OVERTIME_MAX_PER_DAY = 2                      # CLT art. 59: até 2 h extras por dia
+
+
+def closing_costs(metrics: dict, people: int, salary: float | None, p: PlanParams) -> dict:
+    """Quanto custa cobrir as pendências do revezamento de cada forma interna, no período."""
+    days = metrics["days"]
+    gap_hours = metrics["gap_shifts"] * p.shift_hours
+    weeks: dict[str, int] = {}
+    for x in days:
+        d = date.fromisoformat(x["date"])
+        monday = (d - timedelta(days=d.weekday())).isoformat()
+        weeks[monday] = weeks.get(monday, 0) + x["gap"]
+    peak_week = max(weeks.values(), default=0)
+    hires = math.ceil(peak_week / p.rules.work_days_per_week) if peak_week else 0
+    # Hora extra: cada pessoa que trabalha no dia estende o turno em até 2 h.
+    uncovered = sum(max(0.0, x["gap"] * p.shift_hours - x["have"] * OVERTIME_MAX_PER_DAY) for x in days)
+    hourly = salary / HOURS_PER_MONTH if salary else None
+    months = 1                                # o planejamento é sempre de um mês
+    return {
+        "gap_shifts": metrics["gap_shifts"], "gap_hours": round(gap_hours, 1),
+        "hire": {"people": hires,
+                 "cost": round(hires * salary * (1 + p.charges_pct / 100) * months, 2) if salary else None},
+        "intermittent": {"hours": round(gap_hours, 1),
+                         "cost": round(gap_hours * hourly * INTERMITTENT_PROPORTIONAL * (1 + EMPLOYER_TAXES), 2)
+                         if hourly else None},
+        "overtime": {"hours": round(gap_hours, 1), "uncovered_hours": round(uncovered, 1),
+                     "cost": round(gap_hours * hourly * OVERTIME_PREMIUM * (1 + EMPLOYER_TAXES), 2) if hourly else None,
+                     "habitual": metrics["gap_shifts_per_week"] > 0 and len(weeks) > 1},
+        "people_now": people,
+    }
+
+
 def plan(roles: list[RoleInput], p: PlanParams) -> dict:
     """Roda os três cenários para todas as funções da loja."""
     hours_before = p.previous_weekly_hours
@@ -241,23 +284,27 @@ def plan(roles: list[RoleInput], p: PlanParams) -> dict:
             scen[key] = {**_metrics(work, demand, p), "grid": _grid(work, r.employees), "checks": checks, "valid": valid}
         gaps = [{"date": x["date"], "slots": x["gap"], "hours": x["gap"] * p.shift_hours}
                 for x in scen["rotation"]["days"] if x["gap"]]
-        rate = r.daily_rate or 0
-        cost = sum(g["slots"] for g in gaps) * rate * 1.15
         scen["covered"] = {
             "need_shifts": scen["rotation"]["need_shifts"], "gap_shifts": 0, "gap_hours": 0,
             "coverage_pct": 100.0, "vacancies": gaps,
             "vacancy_shifts": sum(g["slots"] for g in gaps),
             "vacancy_hours": round(sum(g["hours"] for g in gaps), 1),
-            "estimated_cost": round(cost, 2) if rate else None,
             "valid": scen["rotation"]["valid"],
         }
+        scen["closing"] = closing_costs(scen["rotation"], len(r.employees), r.monthly_salary, p)
         for s in ("simple", "rotation", "covered"):
             totals[s]["need_shifts"] += scen[s]["need_shifts"]
             totals[s]["gap_shifts"] += scen[s]["gap_shifts"]
             totals[s]["gap_hours"] += scen[s]["gap_hours"]
         out_roles.append({"key": r.key, "name": r.name, "people": len(r.employees), "daily_rate": r.daily_rate,
+                          "monthly_salary": r.monthly_salary,
                           "demand": {WD[wd]: n for wd, n in demand.items() if n}, "engine_status": status,
                           "scenarios": scen})
+    closing = {"hire_people": 0, "complete": all(r["scenarios"]["closing"]["hire"]["cost"] is not None
+                                                  for r in out_roles if r["scenarios"]["closing"]["gap_shifts"])}
+    for k in ("hire", "intermittent", "overtime"):
+        closing[k] = round(sum(r["scenarios"]["closing"][k]["cost"] or 0 for r in out_roles), 2)
+    closing["hire_people"] = sum(r["scenarios"]["closing"]["hire"]["people"] for r in out_roles)
     for s in totals.values():
         s["coverage_pct"] = round(100 * (s["need_shifts"] - s["gap_shifts"]) / s["need_shifts"], 1) if s["need_shifts"] else 100.0
         s["gap_hours"] = round(s["gap_hours"], 1)
@@ -269,6 +316,10 @@ def plan(roles: list[RoleInput], p: PlanParams) -> dict:
                    "simple_closed_day": p.simple_closed_day, "preferred_gap_days": sorted(p.preferred_gap_days)},
         "hours_per_person": {"before_6x1": hours_before, "after_5x2": hours_after},
         "totals": totals,
+        "closing": closing,
+        "assumptions": {"charges_pct": p.charges_pct, "hours_per_month": HOURS_PER_MONTH,
+                        "intermittent_proportional": round(INTERMITTENT_PROPORTIONAL, 4),
+                        "employer_taxes": EMPLOYER_TAXES, "overtime_premium": OVERTIME_PREMIUM},
         "valid": all_valid,
         "roles": out_roles,
     }

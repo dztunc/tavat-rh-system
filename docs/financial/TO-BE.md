@@ -91,6 +91,20 @@ O dinheiro do marketplace (`agreed_rate`, `company_owes`, `daily_rate`, `reserve
 Quem lê esses valores e precisa acompanhar: `r_custo` e `/me/earnings` em `apps/api/app/routers/reports.py`
 (totais conferidos em `tests/test_reports.py`).
 
+## Fatura, tentativa, pagamento e referências externas (ADR-006)
+
+Feito (Fase 2, etapa 4; migração `20261220220848_fatura_pagamento_tentativa`):
+
+| Tabela | O que é | Regras |
+|---|---|---|
+| `billing.invoices` | Fatura: a obrigação da empresa | Mesmos estados e mesmo JSON da tela |
+| `billing.payment_attempts` | Tentativa: a cobrança aberta num gateway para a fatura | Única por `(provider, external_id)`; uma fatura pode ter várias |
+| `billing.payments` | Pagamento: o dinheiro que entrou (`payment`) ou voltou (`refund`) | Imutável (gatilho); um de cada tipo por tentativa; guarda o webhook de origem |
+| `billing.external_references` | Id de cliente, assinatura e cobrança em cada gateway e ambiente | Só o backend lê; o webhook acha a assinatura por aqui, com `provider_subscription_id` de reserva |
+
+O webhook grava fatura, tentativa e pagamento na mesma transação. Estorno parcial ainda não é tratado (Fase 3, com
+estornos e disputas). As colunas `provider_*` continuam gravadas até a limpeza.
+
 ## Carência (ADR-011)
 
 Ao entrar em `past_due`, a assinatura recebe `grace_until`. O SQL (`entitlements`) e o Python (tela e avisos) só leem

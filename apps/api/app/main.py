@@ -5,15 +5,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from redis.asyncio import Redis
 
-from . import db
+from . import db, payments
 from .observability import init_sentry
 from .config import get_settings
 from .routers import (admin, admin_assistant, assistant, auth, billing, help, legal, marketplace, members, onboarding,
-                      notifications, planner, scheduling, tenants, verification)
+                      notifications, planner, project, scheduling, tenants, verification)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    payments.check_config()          # em produção, não sobe com cobrança simulada ou mal configurada
     await db.open_pool()
     yield
     await db.close_pool()
@@ -107,10 +108,13 @@ app.include_router(planner.router)
 app.include_router(legal.router)
 app.include_router(members.router)
 app.include_router(billing.router)
+if get_settings().dev:
+    app.include_router(billing.dev_router)       # simulação de pagamento: nem existe fora do desenvolvimento
 app.include_router(help.router)
 app.include_router(help.admin_router)
 app.include_router(verification.router)
 app.include_router(notifications.router)
+app.include_router(project.router)
 
 
 @app.get("/health", tags=["infra"])

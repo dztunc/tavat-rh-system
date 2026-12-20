@@ -21,6 +21,7 @@ x-api-env: &api-env
   WHATSAPP_TEMPLATE_CODE: ${WHATSAPP_TEMPLATE_CODE:-tavat_codigo}
   RESEND_API_KEY: ${RESEND_API_KEY:-}
   EMAIL_FROM: ${EMAIL_FROM:-Tavat <nao-responda@tavat.com.br>}
+  BILLING_PROVIDER: ${BILLING_PROVIDER:-asaas}   # sem ASAAS_API_KEY, a API não sobe (nunca cobra simulado em produção)
   ASAAS_API_KEY: ${ASAAS_API_KEY:-}
   ASAAS_ENV: ${ASAAS_ENV:-production}
   ASAAS_WEBHOOK_TOKEN: ${ASAAS_WEBHOOK_TOKEN:-}

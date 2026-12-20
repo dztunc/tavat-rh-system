@@ -209,7 +209,9 @@ async def test_assinatura_e_webhook(client, h):
             async with db.system_tx() as conn:
                 sub["provider_subscription_id"] = await conn.fetchval(
                     "select provider_subscription_id from billing.subscriptions where tenant_id = $1::uuid", TENANT_B)
-            assert sub["plan_id"] == "starter" and sub["status"] == "active" and inv["status"] == "pending"
+            # DEC-FIN-B: a demonstração continua valendo; a contratação fica pendente até o pagamento.
+            assert sub["status"] == snap["status"] == "trial" and inv["status"] == "pending"
+            assert sub["pending_change"]["plan_id"] == "starter" and sub["pending_change"]["monthly_value"] == 250.0
 
             # Webhook: sem o token certo, nada.
             s.asaas_webhook_token = "token-de-teste"
@@ -223,12 +225,28 @@ async def test_assinatura_e_webhook(client, h):
             assert r.json()["result"] == "overdue", r.text
             r = await client.post("/billing/webhook/asaas", json=body, headers={"asaas-access-token": "token-de-teste"})
             assert r.json()["result"] == "repetido"
+            # Fatura de contratação vencida não tira a demonstração vigente.
+            ov = (await client.get(f"/tenants/{TENANT_B}/billing", headers=h("rh_b"))).json()
+            assert ov["subscription"]["status"] == "trial" and ov["subscription"]["pending_change"] is not None
+            # Pagou a contratação: o plano passa a valer.
+            r = await client.post("/billing/webhook/asaas", headers={"asaas-access-token": "token-de-teste"}, json={
+                "id": "evt1_" + payment["id"], "event": "PAYMENT_RECEIVED",
+                "payment": payment | {"status": "RECEIVED", "paymentDate": "2026-12-26"}})
+            assert r.json()["result"] == "paid", r.text
+            ov = (await client.get(f"/tenants/{TENANT_B}/billing", headers=h("rh_b"))).json()
+            assert ov["subscription"]["status"] == "active" and ov["subscription"]["pending_change"] is None
+            assert ov["subscription"]["plan_id"] == "starter" and ov["subscription"]["seats"] == 50
+            # Mensalidade seguinte vence: agora sim, em atraso com carência.
+            payment = payment | {"id": payment["id"] + "_m2", "dueDate": "2027-01-25"}
+            body = {"id": "evt_" + payment["id"], "event": "PAYMENT_OVERDUE", "payment": payment}
+            r = await client.post("/billing/webhook/asaas", json=body, headers={"asaas-access-token": "token-de-teste"})
+            assert r.json()["result"] == "overdue", r.text
             ov = (await client.get(f"/tenants/{TENANT_B}/billing", headers=h("rh_b"))).json()
             assert ov["subscription"]["status"] == "past_due" and ov["grace_days_left"] == 7
-            # Com 8 dias de atraso, o plano conta como vencido (bloqueia).
+            # Passou a data de carência gravada na entrada em atraso: o plano conta como vencido (bloqueia).
             async with db.system_tx() as conn:
-                await conn.execute("update billing.subscriptions set past_due_since = now() - interval '8 days' "
-                                   "where tenant_id = $1::uuid", TENANT_B)
+                await conn.execute("update billing.subscriptions set past_due_since = now() - interval '8 days', "
+                                   "grace_until = now() - interval '1 day' where tenant_id = $1::uuid", TENANT_B)
             ov = (await client.get(f"/tenants/{TENANT_B}/billing", headers=h("rh_b"))).json()
             assert ov["entitlements"]["expired"] is True
             # Pagou: volta a ficar em dia.
@@ -249,13 +267,16 @@ async def test_assinatura_e_webhook(client, h):
         async with db.system_tx() as conn:
             await conn.execute("delete from billing.invoices where tenant_id = $1::uuid", TENANT_B)
             await conn.execute("delete from billing.customers where tenant_id = $1::uuid", TENANT_B)
+            await conn.execute("delete from billing.provider_operations where tenant_id = $1::uuid", TENANT_B)
             await conn.execute(
                 """update billing.subscriptions set plan_id = $2, status = $3, seats = $4, price_per_employee = $5,
                      ends_at = $6, trial_ends_at = $7, provider = $8, provider_subscription_id = $9, billing_type = $10,
-                     monthly_value = $11, next_due_date = $12, past_due_since = $13 where id = $1""",
+                     monthly_value = $11, next_due_date = $12, past_due_since = $13, grace_until = $14,
+                     pending_plan_id = null, pending_seats = null, pending_price_per_employee = null,
+                     pending_monthly_value = null, pending_since = null where id = $1""",
                 snap["id"], snap["plan_id"], snap["status"], snap["seats"], snap["price_per_employee"], snap["ends_at"],
                 snap["trial_ends_at"], snap["provider"], snap["provider_subscription_id"], snap["billing_type"],
-                snap["monthly_value"], snap["next_due_date"], snap["past_due_since"])
+                snap["monthly_value"], snap["next_due_date"], snap["past_due_since"], snap["grace_until"])
 
 
 async def test_avisos_de_cobranca(client):

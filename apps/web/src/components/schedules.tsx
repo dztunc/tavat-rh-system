@@ -147,8 +147,8 @@ function VersionView({ tenantId, versionId, onChanged }:
     const r = await api<{ created: { date: string; slots: number }[] }>(
       `/tenants/${tenantId}/versions/${versionId}/opportunities`, { method: "POST", body: "{}" });
     setMsg({ kind: "ok", text: r.created.length
-      ? `${r.created.reduce((s, c) => s + c.slots, 0)} vagas abertas no marketplace (${r.created.map((c) => fmtDate(c.date)).join(", ")}).`
-      : "Não há lacunas futuras para virar vaga." });
+      ? `${r.created.length} rascunho(s) de vaga criado(s) em Vagas (${r.created.map((c) => fmtDate(c.date)).join(", ")}). Nada foi publicado: revise e publique cada um.`
+      : "Não há turnos sem cobertura em datas futuras." });
   });
 
   if (g.error) return <Alert>{g.error}</Alert>;
@@ -165,7 +165,7 @@ function VersionView({ tenantId, versionId, onChanged }:
         {draft && <button className="btn" onClick={publish} disabled={busy || errors.length > 0}>Publicar</button>}
         {draft && <button className="btn ghost" onClick={discard} disabled={busy}>Descartar</button>}
         {!draft && <button className="btn ghost" onClick={duplicate} disabled={busy}>Criar nova versão</button>}
-        {deficit > 0 && <button className="btn ghost" onClick={gaps} disabled={busy}>Publicar lacunas no marketplace</button>}
+        {deficit > 0 && <button className="btn ghost" onClick={gaps} disabled={busy}>Levar lacunas ao marketplace</button>}
       </div>
       <p className="muted small">
         {grid.version.notes ? `${grid.version.notes} · ` : ""}

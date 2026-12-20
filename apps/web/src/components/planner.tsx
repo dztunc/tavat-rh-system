@@ -281,7 +281,7 @@ function ApplyPanel({ tenantId, plan, onApplied }: { tenantId: string; plan: Pla
         .filter((v) => v.source !== "internal" || v.employee_ids.length);
       const r = await api<{ drafts: unknown[]; transfers: unknown[]; opportunities: { slots: number }[]; left_open: number }>(
         `/tenants/${tenantId}/plans/${plan.id}/apply`, { method: "POST", body: JSON.stringify({ scenario: "rotation", vacancies }) });
-      setMsg({ kind: "ok", text: `${r.drafts.length} rascunhos de escala criados · ${r.transfers.length} remanejamentos · ${r.opportunities.reduce((s, o) => s + o.slots, 0)} vagas no marketplace${r.left_open ? ` · ${r.left_open} lacunas deixadas em aberto` : ""}.` });
+      setMsg({ kind: "ok", text: `${r.drafts.length} rascunhos de escala criados · ${r.transfers.length} remanejamentos · ${r.opportunities.length} rascunho(s) de vaga para revisar em Vagas${r.left_open ? ` · ${r.left_open} lacunas deixadas em aberto` : ""}.` });
       onApplied();
     } catch (e) { setMsg({ kind: "err", text: errMsg(e) }); } finally { setBusy(false); }
   }

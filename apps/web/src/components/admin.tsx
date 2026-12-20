@@ -9,6 +9,7 @@ import { Icon, initials, Kpi, PageHead, Panel, Shell, type NavGroup } from "./sh
 import { Alert, brl, errMsg, fmtDate, Modal, useApi } from "./ui";
 import { AdminDocTypes, AdminVerification } from "./verification";
 import { NotificationBell } from "./notifications";
+import { AdminProject } from "./project";
 
 type Overview = { tenants: number; active_tenants: number; employees: number; professionals: number;
   active_professionals: number; pending_signups: number; open_opportunities: number; engagements_30d: number;
@@ -43,12 +44,12 @@ const FEATURES: [string, string][] = [["escala", "Escala 5x2 automática"], ["pl
 const duration = (h: number | null) => (h == null ? null : h % 24 === 0 ? `${h / 24} dia${h === 24 ? "" : "s"}` : `${h} h`);
 
 const SUB: Record<string, [string, string]> = {
-  trial: ["Teste", "warn"], active: ["Ativa", "ok"], past_due: ["Em atraso", "bad"], cancelled: ["Cancelada", ""],
+  pending: ["Aguardando pagamento", "warn"], trial: ["Teste", "warn"], active: ["Ativa", "ok"], past_due: ["Em atraso", "bad"], cancelled: ["Cancelada", ""],
 };
 
 /** Backoffice da equipe Tavat: empresas, assinaturas, cadastros e profissionais. Sem dados de colaboradores. */
 export const ADMIN_PAGES: Record<string, string> = {
-  "visao-geral": "Visão geral", empresas: "Empresas", cadastros: "Cadastros", planos: "Planos",
+  "visao-geral": "Visão geral", projeto: "Central do projeto", empresas: "Empresas", cadastros: "Cadastros", planos: "Planos",
   demonstracoes: "Demonstrações e POCs", profissionais: "Profissionais", vagas: "Vagas", verificacao: "Verificação",
   "tipos-documento": "Tipos de documento", equipe: "Equipe Tavat",
   atividade: "Atividade", pedidos: "Pedidos e documentação", faturas: "Faturas", termos: "Termos e privacidade",
@@ -71,7 +72,8 @@ export function AdminApp({ page, role, userName, spaces, spaceKey, onSpace, onLo
   if (!ready) return <MfaGate onLogout={onLogout} />;
   const can = (p: string) => me.data!.permissions.includes(p);
   const groups: NavGroup[] = [
-    { label: "GERAL", items: [{ href: "/admin/visao-geral", label: "Visão geral", icon: "home" }] },
+    { label: "GERAL", items: [{ href: "/admin/visao-geral", label: "Visão geral", icon: "home" },
+      { href: "/admin/projeto", label: "Central do projeto", icon: "book" }] },
     { label: "CLIENTES", items: [
       { href: "/admin/empresas", label: "Empresas", icon: "bldg" },
       { href: "/admin/cadastros", label: "Cadastros", icon: "inbox", badge: ov.data?.pending_signups }] },
@@ -101,6 +103,7 @@ export function AdminApp({ page, role, userName, spaces, spaceKey, onSpace, onLo
       side={<AdminAssistant userName={userName} />} sideLabel="Assistente"
       actions={<NotificationBell onNavigate={(p) => router.push(p.startsWith("/admin") ? p : "/admin/visao-geral")} />}>
       {slug === "visao-geral" && <AdminOverview userName={userName} ov={ov.data} />}
+      {slug === "projeto" && <AdminProject canEdit={can("project.edit")} canDecide={can("project.decide")} />}
       {slug === "empresas" && <><PageHead eyebrow="CLIENTES" title="Empresas" desc="Assinaturas, uso e status de cada empresa." /><AdminTenants /></>}
       {slug === "cadastros" && <><PageHead eyebrow="CLIENTES" title="Cadastros" desc="Quem se cadastrou pela landing e ainda não fez o primeiro acesso." /><AdminSignups /></>}
       {slug === "planos" && <><PageHead eyebrow="COMERCIAL" title="Planos" /><AdminPlans /></>}

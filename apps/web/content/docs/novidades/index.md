@@ -7,6 +7,13 @@ updated: 2026-12-20
 owner: time de Produto
 ---
 
+## 20/12 · Painel da empresa · Menu lateral e rascunhos de vaga
+
+- O painel da empresa ganhou menu lateral em grupos (Escala, Equipe, Marketplace, Empresa), e cada página tem
+  endereço próprio.
+- Lacunas da escala levadas ao marketplace viram **rascunhos**: ninguém é avisado até você revisar o valor e as
+  orientações e publicar cada vaga.
+
 ## 20/12 · Marketplace · Regras de intermediação
 
 - Limites de trabalhos do mesmo profissional com a mesma empresa: 2 por semana, 6 em 30 dias, 18 em 90 dias,

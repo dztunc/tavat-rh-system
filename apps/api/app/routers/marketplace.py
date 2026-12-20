@@ -51,6 +51,17 @@ async def areas(claims: dict = Depends(current_claims)):
         return [dict(r) for r in await conn.fetch("select id, slug, name from professionals.areas order by name")]
 
 
+@router.get("/cep/{cep}")
+async def cep_lookup(cep: str, claims: dict = Depends(current_claims)):
+    """Só com login (não vira proxy aberto da BrasilAPI). O navegador não fala com o serviço externo."""
+    from .. import kyc
+    from ..signups import digits
+    cep = digits(cep)
+    if len(cep) != 8:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "CEP precisa ter 8 dígitos")
+    return await kyc.lookup_cep(cep)
+
+
 @router.get("/cities")
 async def cities(claims: dict = Depends(current_claims)):
     async with user_tx(claims) as conn:
@@ -146,6 +157,85 @@ async def put_professional(body: ProfessionalIn, claims: dict = Depends(current_
                  consented_at = case when $2 then now() else availability.sharing_consents.consented_at end,
                  revoked_at = case when not $2 then now() end""", uid, body.share_availability)
         return {"profile": await _professional(conn, uid)}
+
+
+# ---------------------------------------------------------------- dados para receber (DEC-FIN-E)
+# Repasse por Pix sempre na chave do próprio titular: o CPF do cadastro ou o CNPJ do MEI. Os mesmos campos servem
+# para abrir a subconta do Asaas no modelo 2 (POST /v3/accounts) sem pedir nada de novo.
+class PayoutIn(BaseModel):
+    birth_date: date
+    postal_code: str = Field(min_length=8, max_length=9)
+    street: str = Field(min_length=2, max_length=200)
+    address_number: str = Field(min_length=1, max_length=20)
+    complement: str | None = Field(None, max_length=100)
+    district: str = Field(min_length=2, max_length=100)
+    address_city: str = Field(min_length=2, max_length=100)
+    address_state: str = Field(min_length=2, max_length=2)
+    monthly_income: float = Field(gt=0, le=10_000_000)
+    mei_cnpj: str | None = None
+    pix_key_type: Literal["cpf", "cnpj"] = "cpf"
+    pix_confirmed: bool
+
+
+def _mask(doc: str) -> str:
+    return f"{doc[:3]}.***.***-{doc[-2:]}" if len(doc) == 11 else f"{doc[:2]}.***.***/****-{doc[-2:]}"
+
+
+async def _payout(conn, uid: str) -> dict | None:
+    row = await conn.fetchrow(
+        """select p.*, u.cpf from professionals.payout_profiles p join identity.user_profiles u on u.user_id = p.user_id
+           where p.user_id = $1::uuid""", uid)
+    if row is None:
+        return None
+    d = {k: row[k] for k in ("birth_date", "postal_code", "street", "address_number", "complement", "district",
+                             "address_city", "address_state", "mei_cnpj", "pix_key_type")}
+    d["monthly_income"] = float(row["monthly_income"])
+    d["pix_key"] = _mask(row["mei_cnpj"] if row["pix_key_type"] == "cnpj" else row["cpf"])   # nunca o documento inteiro
+    return d
+
+
+@router.get("/me/professional/payout")
+async def get_payout(claims: dict = Depends(current_claims)):
+    async with user_tx(claims) as conn:
+        return {"payout": await _payout(conn, claims["sub"])}
+
+
+@router.put("/me/professional/payout")
+async def put_payout(body: PayoutIn, claims: dict = Depends(current_claims)):
+    from ..signups import cnpj_ok, digits
+    uid = claims["sub"]
+    today = date.today()
+    age = today.year - body.birth_date.year - ((today.month, today.day) < (body.birth_date.month, body.birth_date.day))
+    if age < 18 or age > 100:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Para trabalhar pela Tavat é preciso ter 18 anos ou mais")
+    cep = digits(body.postal_code)
+    if len(cep) != 8:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "CEP inválido")
+    mei = digits(body.mei_cnpj) or None
+    if mei and not cnpj_ok(mei):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "CNPJ do MEI inválido")
+    if body.pix_key_type == "cnpj" and not mei:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Chave Pix por CNPJ só para quem é MEI")
+    if not body.pix_confirmed:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "Confirme que o documento escolhido é uma chave Pix sua: o repasse vai para ela")
+    async with user_tx(claims) as conn:
+        if not await conn.fetchval("select 1 from professionals.profiles where user_id = $1::uuid", uid):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Crie seu perfil profissional antes")
+        await conn.execute(
+            """insert into professionals.payout_profiles (user_id, birth_date, postal_code, street, address_number,
+                 complement, district, address_city, address_state, monthly_income, mei_cnpj, pix_key_type, pix_confirmed_at)
+               values ($1::uuid, $2, $3, $4, $5, $6, $7, $8, upper($9), $10, $11, $12, now())
+               on conflict (user_id) do update set birth_date = excluded.birth_date, postal_code = excluded.postal_code,
+                 street = excluded.street, address_number = excluded.address_number, complement = excluded.complement,
+                 district = excluded.district, address_city = excluded.address_city,
+                 address_state = excluded.address_state, monthly_income = excluded.monthly_income,
+                 mei_cnpj = excluded.mei_cnpj, pix_key_type = excluded.pix_key_type,
+                 pix_confirmed_at = now(), updated_at = now()""",
+            uid, body.birth_date, cep, body.street.strip(), body.address_number.strip(),
+            (body.complement or "").strip() or None, body.district.strip(), body.address_city.strip(),
+            body.address_state, body.monthly_income, mei, body.pix_key_type)
+        return {"payout": await _payout(conn, uid)}
 
 
 # ---------------------------------------------------------------- lado do profissional
@@ -362,7 +452,8 @@ async def service_title(conn, area_id: int, work_date: date) -> str:
 
 
 async def create_opportunity(conn, tenant_id: UUID, body: OpportunityIn, user_id: str,
-                             source: str = "manual", version_id: UUID | None = None) -> UUID:
+                             source: str = "manual", version_id: UUID | None = None, draft: bool = False) -> UUID:
+    """Grava a vaga. draft=True: rascunho, ninguém é avisado até a empresa publicar (publish_opportunity)."""
     if body.end_time <= body.start_time:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Horário inválido")
     if body.work_date < date.today():
@@ -381,12 +472,14 @@ async def create_opportunity(conn, tenant_id: UUID, body: OpportunityIn, user_id
     return await conn.fetchval(
         """insert into marketplace.opportunities (tenant_id, branch_id, team_id, area_id, title, description, work_date,
              start_time, end_time, slots, daily_rate, city, state, location, source, schedule_version_id, created_by,
-             fill_mode, site_notes)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::uuid, $18, $19)
+             fill_mode, site_notes, status, published_at, published_by)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::uuid, $18, $19,
+                   case when $20 then 'draft' else 'open' end, case when $20 then null else now() end,
+                   case when $20 then null else $17::uuid end)
            returning id""",
         tenant_id, body.branch_id, body.team_id, body.area_id, body.title, body.description, body.work_date,
         body.start_time, body.end_time, body.slots, body.daily_rate, city, state, loc, source, version_id, user_id,
-        body.fill_mode, body.site_notes)
+        body.fill_mode, body.site_notes, draft)
 
 
 @router.get("/tenants/{tenant_id}/opportunities")
@@ -395,7 +488,7 @@ async def list_opportunities(tenant_id: UUID, claims: dict = Depends(current_cla
         await _staff(conn, tenant_id)
         rows = await conn.fetch(
             """select o.id, o.title, a.name as area, o.work_date, o.start_time, o.end_time, o.slots, o.daily_rate,
-                      o.city, o.status, o.source,
+                      o.city, o.status, o.source, o.fill_mode,
                       (select count(*) from marketplace.applications x where x.opportunity_id = o.id and x.status = 'applied') as pending,
                       (select count(*) from engagements.engagements g where g.opportunity_id = o.id and g.status <> 'cancelled') as hired
                from marketplace.opportunities o join professionals.areas a on a.id = o.area_id
@@ -408,21 +501,82 @@ async def post_opportunity(tenant_id: UUID, body: OpportunityIn, claims: dict = 
     async with user_tx(claims) as conn:
         await _staff_with_plan(conn, tenant_id)
         oid = await create_opportunity(conn, tenant_id, body, claims["sub"])
+    return await announce(oid, claims)
+
+
+async def announce(oid, claims: dict) -> dict:
+    """Avisa os profissionais de uma vaga recém-publicada. Chame depois que a transação da publicação terminou.
+    Roda como quem publicou: os candidatos só são calculados para a equipe da empresa."""
+    async with user_tx(claims) as conn:
+        o = await conn.fetchrow(
+            """select o.tenant_id, o.title, o.work_date, o.start_time, o.end_time, o.daily_rate, o.fill_mode,
+                      coalesce((select trade_name from organization.companies c where c.tenant_id = o.tenant_id
+                                order by created_at limit 1), t.name) as company
+               from marketplace.opportunities o join platform.tenants t on t.id = o.tenant_id where o.id = $1""", oid)
         n = await conn.fetchval("select count(*) from matching.candidates($1, 500)", oid)
-        top = [] if body.fill_mode == "instant" else await conn.fetch(
+        top = [] if o["fill_mode"] == "instant" else await conn.fetch(
             "select professional_id from matching.candidates($1, $2)", oid, NEW_JOB_PUSH_LIMIT)
-        company = await conn.fetchval(
-            """select coalesce((select trade_name from organization.companies where tenant_id = $1 order by created_at
-                                limit 1), (select name from platform.tenants where id = $1))""", tenant_id)
-    if body.fill_mode == "instant":
+    if o["fill_mode"] == "instant":
         return {"id": str(oid), "compatible_professionals": n, "notified": await waves.start(oid)}
-    await inbox.add([r["professional_id"] for r in top], kind="opportunity_new", tenant_id=tenant_id, path="/",
-                    title=f"Vaga perto de você: {body.title}",
-                    body=f"{company} · {body.work_date.strftime('%d/%m')} das {body.start_time.strftime('%H:%M')} às "
-                         f"{body.end_time.strftime('%H:%M')} · diária R$ {body.daily_rate:,.2f}".replace(",", "X")
+    await inbox.add([r["professional_id"] for r in top], kind="opportunity_new", tenant_id=o["tenant_id"], path="/",
+                    title=f"Vaga perto de você: {o['title']}",
+                    body=f"{o['company']} · {o['work_date'].strftime('%d/%m')} das {o['start_time'].strftime('%H:%M')} às "
+                         f"{o['end_time'].strftime('%H:%M')} · diária R$ {float(o['daily_rate']):,.2f}".replace(",", "X")
                          .replace(".", ",").replace("X", "."),
                     data={"opportunity_id": str(oid)})
     return {"id": str(oid), "compatible_professionals": n, "notified": len(top)}
+
+
+class DraftIn(BaseModel):
+    """O que a empresa revisa no rascunho antes de publicar. O valor é decidido aqui, na vaga."""
+    title: str | None = Field(None, min_length=3, max_length=120)
+    description: str | None = Field(None, max_length=2000)
+    start_time: time | None = None
+    end_time: time | None = None
+    slots: int | None = Field(None, ge=1, le=200)
+    daily_rate: float | None = Field(None, gt=0)
+    fill_mode: Literal["instant", "review"] | None = None
+    site_notes: str | None = Field(None, max_length=1000)
+
+
+@router.patch("/tenants/{tenant_id}/opportunities/{opportunity_id}")
+async def edit_draft(tenant_id: UUID, opportunity_id: UUID, body: DraftIn, claims: dict = Depends(current_claims)):
+    fields = body.model_dump(exclude_unset=True)
+    async with user_tx(claims) as conn:
+        await _staff(conn, tenant_id)
+        o = await conn.fetchrow("select status, start_time, end_time from marketplace.opportunities "
+                                "where tenant_id = $1 and id = $2 for update", tenant_id, opportunity_id)
+        if o is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Vaga não encontrada")
+        if o["status"] != "draft":
+            raise HTTPException(status.HTTP_409_CONFLICT, "Só dá para editar a vaga enquanto ela é rascunho")
+        if (fields.get("end_time") or o["end_time"]) <= (fields.get("start_time") or o["start_time"]):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Horário inválido")
+        if fields:
+            cols = list(fields)
+            await conn.execute(
+                f"update marketplace.opportunities set {', '.join(f'{c} = ${i + 3}' for i, c in enumerate(cols))} "
+                "where tenant_id = $1 and id = $2", tenant_id, opportunity_id, *[fields[c] for c in cols])
+    return {"ok": True}
+
+
+@router.post("/tenants/{tenant_id}/opportunities/{opportunity_id}/publish")
+async def publish_opportunity(tenant_id: UUID, opportunity_id: UUID, claims: dict = Depends(current_claims)):
+    """A empresa revisou o rascunho e escolheu publicar. Só agora os profissionais são avisados."""
+    async with user_tx(claims) as conn:
+        await _staff_with_plan(conn, tenant_id)
+        o = await conn.fetchrow("select status, work_date from marketplace.opportunities "
+                                "where tenant_id = $1 and id = $2 for update", tenant_id, opportunity_id)
+        if o is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Vaga não encontrada")
+        if o["status"] != "draft":
+            raise HTTPException(status.HTTP_409_CONFLICT, "Essa vaga já foi publicada ou descartada")
+        if o["work_date"] < date.today():
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A data da vaga já passou")
+        await conn.execute(
+            """update marketplace.opportunities set status = 'open', published_at = now(), published_by = $3::uuid
+               where tenant_id = $1 and id = $2""", tenant_id, opportunity_id, claims["sub"])
+    return await announce(opportunity_id, claims)
 
 
 @router.get("/tenants/{tenant_id}/opportunities/{opportunity_id}")
@@ -437,7 +591,7 @@ async def opportunity_detail(tenant_id: UUID, opportunity_id: UUID, claims: dict
         applicants = await conn.fetch("select * from matching.applicants($1)", opportunity_id)
         candidates = await conn.fetch("select * from matching.candidates($1, 50)", opportunity_id)
     keep = ("id", "title", "description", "area", "work_date", "start_time", "end_time", "slots", "daily_rate",
-            "city", "state", "status", "source")
+            "city", "state", "status", "source", "fill_mode", "site_notes", "published_at")
     return {"opportunity": _rows([{k: o[k] for k in keep}])[0],
             "applicants": _rows(applicants), "candidates": _rows(candidates)}
 
@@ -447,7 +601,7 @@ async def cancel_opportunity(tenant_id: UUID, opportunity_id: UUID, claims: dict
     async with user_tx(claims) as conn:
         await _staff(conn, tenant_id)
         await conn.execute("update marketplace.opportunities set status = 'cancelled' where tenant_id = $1 and id = $2 "
-                           "and status = 'open'", tenant_id, opportunity_id)
+                           "and status in ('draft', 'open')", tenant_id, opportunity_id)
     return {"ok": True}
 
 
@@ -575,7 +729,8 @@ class GapsIn(BaseModel):
 @router.post("/tenants/{tenant_id}/versions/{version_id}/opportunities", status_code=201)
 async def opportunities_from_gaps(tenant_id: UUID, version_id: UUID, body: GapsIn,
                                   claims: dict = Depends(current_claims)):
-    """Publica vagas para cobrir os déficits de cobertura de uma escala."""
+    """Leva os turnos sem cobertura de uma escala para o marketplace como rascunhos. Nada é publicado nem avisado:
+    a empresa revisa cada vaga e publica uma a uma (publish_opportunity)."""
     from .scheduling import _version_grid   # evita import circular
 
     async with user_tx(claims) as conn:
@@ -607,8 +762,6 @@ async def opportunities_from_gaps(tenant_id: UUID, version_id: UUID, body: GapsI
                 description="Demanda pontual de atendimento neste dia.",
                 work_date=wd, start_time=time.fromisoformat(shift["start"]),
                 end_time=time.fromisoformat(shift["end"]), slots=day["deficit"], daily_rate=rate,
-                branch_id=branch, team_id=team_id), claims["sub"], "coverage_gap", version_id)
+                branch_id=branch, team_id=team_id), claims["sub"], "coverage_gap", version_id, draft=True)
             created.append({"id": str(oid), "date": day["date"], "slots": day["deficit"]})
-    for c in created:
-        c["notified"] = await waves.start(c["id"])
-    return {"created": created}
+    return {"created": created, "drafts": True}

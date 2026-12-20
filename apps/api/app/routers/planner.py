@@ -307,7 +307,7 @@ async def apply_plan(tenant_id: UUID, plan_id: UUID, body: ApplyIn, claims: dict
                 title=await service_title(conn, area, v.date), area_id=area, work_date=v.date,
                 start_time=shift_start, end_time=shift_end, slots=v.slots, daily_rate=rate, branch_id=branch,
                 team_id=v.team_id, description="Demanda pontual de atendimento neste dia."),
-                claims["sub"], "coverage_gap", version_of[key])
+                claims["sub"], "coverage_gap", version_of[key], draft=True)
             opportunities.append({"id": str(oid), "team": roles[key]["name"], "date": v.date.isoformat(), "slots": v.slots})
         await conn.execute("update scheduling.plans set status = 'applied', applied_at = now() where id = $1", plan_id)
     return {"drafts": drafts, "transfers": transfers, "opportunities": opportunities, "left_open": skipped}

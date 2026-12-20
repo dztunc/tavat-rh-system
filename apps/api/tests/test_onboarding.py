@@ -2,13 +2,15 @@
 
 import pytest
 
+from . import fresh
+
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 PRO = {"nome": "Rafaela Teste Silva", "funcao": "Vendas e varejo", "dias": "Sáb, Dom",
-       "bairro": "Setor Bueno · Goiânia", "cpf": "079.244.026-91", "tel": "(62) 99876-5432",
+       "bairro": "Setor Bueno · Goiânia", "cpf": fresh.cpf(masked=True), "tel": "(62) 99876-5432",
        "email": "rafa@example.com", "vinc": "Não", "termos": "Aceito"}
 EMP = {"nome": "Otávio Dono", "emp": "Loja Nova Teste", "seg": "Moda", "size": "11 a 30",
-       "cnpj": "11.444.777/0001-61", "end": "Shopping Flamboyant · Goiânia", "cpf": "859.952.890-47",
+       "cnpj": fresh.cnpj(masked=True), "end": "Shopping Flamboyant · Goiânia", "cpf": fresh.cpf(masked=True),
        "email": "otavio@example.com", "tel": "(62) 98888-7777", "termos": "Aceito"}
 
 

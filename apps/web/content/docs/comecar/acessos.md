@@ -26,7 +26,7 @@ Quem ainda não tem senha usa o **código de primeiro acesso**:
 :::passos
 ### Receba o código
 
-O RH gera o código na aba **Colaboradores** (botão **Gerar código**). O código vai sozinho pelo **WhatsApp** do
+O RH gera o código no menu **Colaboradores** (botão **Gerar código**). O código vai sozinho pelo **WhatsApp** do
 colaborador (ou por e-mail, se não houver celular) e também aparece na tela do RH, para entregar em mãos se preciso.
 Quem se cadastrou pelo site recebe o código no fim do cadastro.
 
@@ -54,7 +54,7 @@ Na tela de login, **Esqueci a senha** pede o CPF e manda um código pelo WhatsAp
 **1 hora** e só pode ser usado uma vez. Com ele, a pessoa cria uma senha nova e todas as sessões abertas em outros
 aparelhos são encerradas.
 
-Quem não tem celular nem e-mail cadastrado pede ao RH: o botão **Redefinir senha** na aba Colaboradores gera um código novo.
+Quem não tem celular nem e-mail cadastrado pede ao RH: o botão **Redefinir senha** no menu Colaboradores gera um código novo.
 
 ## Verificação em duas etapas
 
@@ -92,7 +92,7 @@ A escolha fica salva no navegador. Empresas suspensas não aparecem na lista.
 
 ## Usuários e papéis da empresa
 
-O administrador da empresa (ou o TI) convida pessoas na aba **Usuários** e escolhe o papel:
+O administrador da empresa (ou o TI) convida pessoas no menu **Usuários** e escolhe o papel:
 
 | Papel | O que faz |
 |---|---|

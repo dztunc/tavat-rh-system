@@ -28,6 +28,7 @@ os.environ["APP_ENV"] = "development"
 os.environ["RATE_LIMIT"] = "false"
 os.environ["STAFF_REQUIRE_2FA"] = "false"   # o teste de 2 etapas liga na hora
 os.environ["ASAAS_API_KEY"] = ""            # cobrança sempre simulada nos testes
+os.environ["CEP_LOOKUP"] = "simulated"      # busca de CEP sem internet
 os.environ["CNPJ_LOOKUP"] = "simulated"      # sem chamar a Receita nos testes
 os.environ["VAPID_PRIVATE_KEY"] = ""         # push simulado nos testes
 os.environ["VAPID_PUBLIC_KEY"] = ""

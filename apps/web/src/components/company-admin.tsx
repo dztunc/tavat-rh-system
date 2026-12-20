@@ -213,7 +213,8 @@ type Billing = {
   entitlements: { plan_id: string; plan_name: string; kind: string; status: string; max_employees: number | null;
     employees: number; ends_at: string | null; expired: boolean; contact_sales: boolean } | null;
   subscription: { plan_id: string; status: string; seats: number | null; monthly_value: number | null; billing_type: string | null;
-    next_due_date: string | null; past_due_since: string | null; provider: string | null } | null;
+    next_due_date: string | null; past_due_since: string | null; provider: string | null;
+    pending_change: { plan_id: string; plan_name: string; seats: number | null; monthly_value: number | null; since: string } | null } | null;
   customer: { billing_name: string | null; cpf_cnpj: string | null; email: string | null };
   invoices: Invoice[]; plans: Plan[]; grace_days_left: number | null; provider: "asaas" | "simulated";
 };
@@ -227,7 +228,8 @@ export function BillingPanel({ tenantId, dev }: { tenantId: string; dev?: boolea
   const [msg, setMsg] = useState<{ kind: "err" | "ok"; text: string } | null>(null);
   if (!b.data) return <div className="card muted">{b.error || "Carregando…"}</div>;
   const { entitlements: e, subscription: s } = b.data;
-  const paid = s && s.provider && s.monthly_value != null;
+  const paid = s && s.provider && s.monthly_value != null && s.status !== "pending" && s.status !== "trial";
+  const pc = s?.pending_change;
   async function simulate(inv: Invoice, event: "paid" | "overdue") {
     try { await api(`/tenants/${tenantId}/billing/simulate/${inv.id}?event=${event}`, { method: "POST" }); b.reload(); }
     catch (err) { setMsg({ kind: "err", text: errMsg(err) }); }
@@ -238,6 +240,13 @@ export function BillingPanel({ tenantId, dev }: { tenantId: string; dev?: boolea
       {s?.status === "past_due" && (
         <div className="alert err" role="alert">
           Há uma fatura em atraso. {b.data.grace_days_left ? `Em ${b.data.grace_days_left} dia(s) o acesso às escalas fica bloqueado.` : "O acesso às escalas está bloqueado até o pagamento."}
+        </div>
+      )}
+      {pc && (
+        <div className="alert" role="status">
+          {s?.status === "pending"
+            ? `Contratação do plano ${pc.plan_name} aguardando o pagamento da primeira fatura. O acesso é liberado assim que o pagamento for confirmado.`
+            : `Mudança para o plano ${pc.plan_name}${pc.monthly_value != null ? ` (${brl(pc.monthly_value)}/mês)` : ""} aguardando pagamento. Até lá, continua valendo o plano atual.`}
         </div>
       )}
       <div className="card">

@@ -41,7 +41,7 @@ tiver erro, nada é gravado, e você recebe a lista do que corrigir.
 :::passos
 ### Abra Colaboradores
 
-No Painel do RH, aba **Colaboradores**, escolha o arquivo.
+No menu **Importar CSV**, escolha o arquivo.
 
 ### Valide
 

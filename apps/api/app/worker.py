@@ -7,6 +7,7 @@ Rodar: arq app.worker.WorkerSettings
 
 import json
 import logging
+from zoneinfo import ZoneInfo
 
 import asyncpg
 import httpx
@@ -19,6 +20,7 @@ from .config import get_settings
 from .observability import init_sentry
 
 log = logging.getLogger("tavat.worker")
+BRT = ZoneInfo("America/Sao_Paulo")
 init_sentry("worker")
 CLICKUP_API = "https://api.clickup.com/api/v2"
 KIND = {"tenant_admin": "administrador da empresa", "hr": "RH", "manager": "gerente", "employee": "colaborador",
@@ -185,17 +187,20 @@ async def daily_billing_notices(ctx: dict) -> dict:
                       "interrupção, escolha um plano na tela Assinatura."),
                 cta="Escolher um plano", path="/assinatura")
         overdue = await conn.fetch(
-            """select s.tenant_id, s.past_due_since from billing.subscriptions s
+            """select s.tenant_id, s.grace_until from billing.subscriptions s
                join platform.tenants t on t.id = s.tenant_id and t.status = 'active'
                where s.status = 'past_due'""")
         for o in overdue:
             if not await once(o["tenant_id"], "invoice_overdue"):
                 continue
+            # A data vem da assinatura (grace_until), a mesma que o banco usa para bloquear.
+            limit = (f"Se não for paga até {o['grace_until'].astimezone(BRT):%d/%m}, o acesso"
+                     if o["grace_until"] else "Se não for paga, o acesso")
             sent["overdue"] += await notify_admins(
                 conn, o["tenant_id"], template="invoice_overdue", roles=("tenant_admin", "finance"),
                 subject="Há uma fatura da Tavat em atraso",
-                body=(f"Uma fatura da assinatura está em atraso. Depois de {s.billing_grace_days} dias, o acesso às "
-                      "escalas fica bloqueado até o pagamento. Veja a fatura e a segunda via na tela Assinatura."),
+                body=(f"Uma fatura da assinatura está em atraso. {limit} às escalas fica bloqueado até o pagamento. "
+                      "Veja a fatura e a segunda via na tela Assinatura."),
                 cta="Ver faturas", path="/assinatura")
     finally:
         await conn.close()
@@ -380,10 +385,31 @@ async def daily_cleanup(ctx: dict) -> dict:
         await conn.close()
 
 
+async def reprocess_billing_webhooks(ctx: dict) -> dict:
+    """Eventos do Asaas que ainda não puderam ser aplicados (ex.: chegaram antes da assinatura ser gravada)."""
+    from .routers.billing import reprocess_pending
+    return await reprocess_pending()
+
+
+async def startup(ctx: dict) -> None:
+    from . import db
+    from .payments import check_config
+    check_config()                   # mesma regra da API: produção não roda com cobrança simulada
+    await db.open_pool()             # o processamento de cobrança usa o mesmo acesso ao banco da API
+
+
+async def shutdown(ctx: dict) -> None:
+    from . import db
+    await db.close_pool()
+
+
 class WorkerSettings:
+    on_startup = startup
+    on_shutdown = shutdown
     functions = [ping, clickup_create_task, send_notification, daily_billing_notices, daily_verification,
-                 send_push, engagement_reminders, daily_cleanup, opportunity_wave2]
+                 send_push, engagement_reminders, daily_cleanup, opportunity_wave2, reprocess_billing_webhooks]
     cron_jobs = [cron(daily_billing_notices, hour={12}, minute={0}, run_at_startup=False),   # 12h UTC = 9h em Brasília
+                 cron(reprocess_billing_webhooks, minute=set(range(0, 60, 2)), run_at_startup=True),
                  cron(daily_verification, hour={6}, minute={0}, run_at_startup=False),
                  cron(daily_cleanup, hour={6}, minute={30}, run_at_startup=False),
                  cron(engagement_reminders, minute=set(range(0, 60, 10)), run_at_startup=False)]

@@ -1,0 +1,83 @@
+# Financeiro: para onde vamos (TO-BE)
+
+Evolução incremental do que existe. A stack, o schema `billing`, os endpoints e o JSON do frontend continuam (ADR-001).
+
+## Organização do código
+
+```
+apps/api/app/financial/
+├── domain/        entidades, estados, Money (centavos), máquina de estados, políticas. Sem FastAPI, asyncpg, arq ou Asaas
+├── ports/         contratos com typing.Protocol, separados por capacidade (pagamento, assinatura, recebedor, repasse, webhook)
+├── adapters/
+│   ├── gateways/  registry.py, router.py, asaas/ (client, adapter, mapper, webhook, errors), fake/
+│   └── persistence/postgres/
+├── application/   casos de uso (assinaturas, pagamentos, ledger, conciliação, marketplace)
+├── presentation/  rotas e schemas (centavos → reais para o frontend)
+└── jobs/          registrados no worker.py existente
+```
+
+Os diretórios nascem conforme o uso, não todos de uma vez. Testes em `apps/api/tests/financial/`.
+
+## Entidades e estados
+
+| Entidade | O que é | Estados |
+|---|---|---|
+| Assinatura | Contrato comercial | `pending`, `trial`, `active`, `past_due`, `suspended`, `cancelled`, `expired` |
+| Fatura | Obrigação financeira (o frontend já usa estes estados) | `pending`, `overdue`, `paid`, `refunded`, `cancelled` |
+| Pagamento | Movimentação | `pending`, `processing`, `unknown`, `confirmed`, `settled`, `failed`, `refunded`, `disputed` |
+| Operação no gateway | Uma execução num fornecedor (criar cliente, assinatura, cobrança, estorno) | `pending`, `succeeded`, `failed`, `unknown` |
+
+A mudança de plano fica pendente até o pagamento confirmar, conforme DEC-FIN-B.
+
+## Operação externa segura (ADR-007)
+
+1. **Transação A:** grava a operação (`pending`) com uma chave única e o `externalReference` que vai ao Asaas.
+2. **Commit.**
+3. **Chamada ao Asaas**, fora de qualquer transação.
+4. **Transação B:** grava o resultado (`succeeded` com o id externo, ou `failed`).
+5. **Timeout ou erro de rede:** `unknown`. Antes de repetir, consulta o Asaas pelo `externalReference`
+   (o Asaas não tem header de idempotência; ver DEC-FIN-D). Se achou, adota; se não achou, pode repetir.
+
+## Webhook (ADR-008 e ADR-010)
+
+- Grava o evento (o `id` do Asaas é único) e responde 200.
+- Processa com a máquina de estados: transições permitidas aplicam; regressões (ex.: `pending` depois de `paid`) só
+  registram; casos duvidosos consultam `GET /payments/{id}`.
+- Evento sem assinatura ou fatura correspondente fica `pending` e é reprocessado depois, não "ignorado".
+- Na Fase 2, o processamento vai para o worker, com recuperação pelo banco.
+
+## Carência (ADR-011)
+
+Ao entrar em `past_due`, a assinatura recebe `grace_until`. O SQL (`entitlements`) e o Python (tela e avisos) só leem
+essa data. A política versionada (Fase 4) só muda de onde vem o número de dias.
+
+## Gateway e ambiente (ADR-013)
+
+| Ambiente | Gateway | Chave | Resultado |
+|---|---|---|---|
+| development | simulated | — | Sobe |
+| development / staging | asaas (sandbox) | Válida | Sobe |
+| production | asaas (production) | Válida | Sobe |
+| production | asaas | Ausente | **Não sobe** |
+| production | simulated ou sandbox | — | **Não sobe** |
+| qualquer | desconhecido | — | **Não sobe** |
+
+`/billing/simulate` não é registrada em produção.
+
+## Fila e recuperação (ADR-009)
+
+PostgreSQL é a fonte da verdade; Redis só distribui. Mecanismo compartilhado (financeiro e `notification.outbox`):
+`FOR UPDATE SKIP LOCKED`, lease com expiração, backoff, limite de tentativas, dead-letter com alerta e consumidores
+idempotentes. Sem lock aberto durante chamada externa.
+
+## Segurança (ADR-003 e ADR-004)
+
+- Leituras do usuário: `user_tx` com RLS.
+- Escritas financeiras: contexto operacional com privilégio específico.
+- Roles com privilégio mínimo, com inventário e rollback antes de trocar o `DATABASE_URL`.
+
+## Critérios de aceite (resumo)
+
+Webhook repetido 100 vezes = um efeito. Webhook fora de ordem = estado consistente. Timeout = `unknown` até conciliar.
+Fake em produção = boot bloqueado. Redis apagado = jobs recuperados pelo banco. Empresa não vê fatura de outra.
+Lançamento contábil não se altera. Troca para o FakeGateway não muda o domínio.

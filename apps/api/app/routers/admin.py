@@ -263,7 +263,7 @@ async def patch_tenant(tenant_id: UUID, body: TenantPatch, claims: dict = Depend
 
 class SubscriptionIn(BaseModel):
     plan_id: str
-    status: Literal["trial", "active", "past_due", "cancelled"]
+    status: Literal["pending", "trial", "active", "past_due", "cancelled"]
     seats: int = Field(ge=0)
     price_per_employee: float | None = Field(None, ge=0)
     trial_ends_at: date | None = None
@@ -281,16 +281,21 @@ async def put_subscription(tenant_id: UUID, body: SubscriptionIn, claims: dict =
             await conn.execute(
                 """update billing.subscriptions set plan_id = $2, status = $3, seats = $4, price_per_employee = $5,
                      trial_ends_at = $6, notes = $7, ends_at = $8,
-                     cancelled_at = case when $3 = 'cancelled' then current_date end
+                     cancelled_at = case when $3 = 'cancelled' then current_date end,
+                     -- carência numa data só (ADR-011): a mesma regra do webhook
+                     past_due_since = case when $3 = 'past_due' then coalesce(past_due_since, now()) end,
+                     grace_until = case when $3 = 'past_due' then coalesce(grace_until, now() + make_interval(days => $9)) end
                    where id = $1""",
                 current, body.plan_id, body.status, body.seats, body.price_per_employee, body.trial_ends_at, body.notes,
-                body.ends_at)
+                body.ends_at, get_settings().billing_grace_days)
         else:
             await conn.execute(
-                """insert into billing.subscriptions (tenant_id, plan_id, status, seats, price_per_employee, trial_ends_at, notes, ends_at)
-                   values ($1, $2, $3, $4, $5, $6, $7, $8)""",
+                """insert into billing.subscriptions (tenant_id, plan_id, status, seats, price_per_employee, trial_ends_at,
+                     notes, ends_at, past_due_since, grace_until)
+                   values ($1, $2, $3, $4, $5, $6, $7, $8, case when $3 = 'past_due' then now() end,
+                           case when $3 = 'past_due' then now() + make_interval(days => $9) end)""",
                 tenant_id, body.plan_id, body.status, body.seats, body.price_per_employee, body.trial_ends_at, body.notes,
-                body.ends_at)
+                body.ends_at, get_settings().billing_grace_days)
     return {"ok": True}
 
 

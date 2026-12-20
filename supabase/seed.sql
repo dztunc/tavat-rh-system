@@ -117,6 +117,11 @@ insert into availability.weekly_slots (user_id, weekday, start_time, end_time)
 select 'c0000000-0000-0000-0000-00000000000a', w, '08:00', '20:00' from unnest(array[0, 5, 6]) w;
 insert into availability.sharing_consents (user_id, shared_with_marketplace, consented_at)
 values ('c0000000-0000-0000-0000-00000000000a', true, now());
+-- Dados para receber (repasse por Pix na chave CPF)
+insert into professionals.payout_profiles (user_id, birth_date, postal_code, street, address_number, district,
+  address_city, address_state, monthly_income, pix_key_type, pix_confirmed_at)
+values ('c0000000-0000-0000-0000-00000000000a', '1994-05-12', '74000000', 'Avenida Goiás', '100', 'Setor Central',
+        'Goiânia', 'GO', 2500, 'cpf', now());
 
 -- Uma vaga aberta do Tenant A (aparece no feed da Paula) e uma do Tenant B (bloqueada para ela: é o empregador)
 insert into organization.branches (id, tenant_id, company_id, name, city, state, location) values

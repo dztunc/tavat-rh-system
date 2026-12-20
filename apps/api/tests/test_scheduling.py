@@ -32,8 +32,13 @@ async def test_generate_publish_acknowledge(client, h):
     r = await client.post(f"/me/schedule/{TENANT_A}/{vid}/acknowledge", headers=h("colab_a"))
     assert r.status_code == 200, r.text
 
-    # Lacunas (déficits) viram vagas no marketplace
+    # Turnos sem cobertura viram rascunhos de vaga (a empresa revisa e publica cada um)
     if any(d["deficit"] > 0 for d in grid["days"]):
         r = await client.post(f"/tenants/{TENANT_A}/versions/{vid}/opportunities", json={}, headers=h("rh_a"))
         assert r.status_code == 201, r.text
-        assert r.json()["created"]
+        assert r.json()["created"] and r.json()["drafts"]
+        from app import db
+        async with db.system_tx() as conn:
+            st = await conn.fetch("select distinct status from marketplace.opportunities where id = any($1::uuid[])",
+                                  [c["id"] for c in r.json()["created"]])
+        assert [x["status"] for x in st] == ["draft"]

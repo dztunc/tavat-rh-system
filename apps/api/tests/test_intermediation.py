@@ -194,7 +194,7 @@ CHECKED = [
 ]
 
 
-def test_vocabulario_de_intermediacao():
+async def test_vocabulario_de_intermediacao():
     hits = []
     for rel in CHECKED:
         path = ROOT / rel
@@ -204,3 +204,51 @@ def test_vocabulario_de_intermediacao():
                 if FORBIDDEN.search(line) and "plano" not in line.lower():
                     hits.append(f"{f.relative_to(ROOT)}:{n}: {line.strip()[:120]}")
     assert not hits, "Vocabulário de emprego no marketplace:\n" + "\n".join(hits)
+
+
+async def test_vaga_da_escala_nasce_rascunho(client, h):
+    """Estudo escala × marketplace, prioridade 2: a ponte cria rascunhos. Ninguém é avisado até a empresa revisar
+    (serviço, valor, orientações) e publicar; quem publicou e quando fica registrado."""
+    from app.routers.marketplace import OpportunityIn, create_opportunity
+
+    area = await paula_area()
+    day = date.today() + timedelta(days=20)
+    async with db.system_tx() as conn:
+        rh = await conn.fetchval("select created_by from marketplace.opportunities where created_by is not null limit 1")
+        oid = str(await create_opportunity(conn, TENANT_A, OpportunityIn(
+            title=await service_title(conn, area, day), area_id=area, work_date=day, start_time="10:00",
+            end_time="16:00", daily_rate=150, city="Goiânia", state="GO"), str(rh), "coverage_gap", draft=True))
+    try:
+        async with db.system_tx() as conn:
+            o = await conn.fetchrow("select status, published_at, published_by from marketplace.opportunities "
+                                    "where id = $1::uuid", oid)
+            assert o["status"] == "draft" and o["published_at"] is None and o["published_by"] is None
+            assert not await conn.fetchval("select count(*) from notification.inbox where data ->> 'opportunity_id' = $1", oid)
+        feed = (await client.get("/me/opportunities", headers=h("pro"))).json()
+        assert oid not in {f["opportunity_id"] for f in feed}, "rascunho não aparece para o profissional"
+        assert (await client.post(f"/opportunities/{oid}/accept", headers=h("pro"))).status_code >= 400
+
+        # a empresa revisa: decide o valor na vaga e acrescenta orientações
+        r = await client.patch(f"/tenants/{TENANT_A}/opportunities/{oid}", headers=h("rh_a"),
+                               json={"daily_rate": 175, "site_notes": "Apresentar-se na recepção.", "fill_mode": "instant"})
+        assert r.status_code == 200, r.text
+        bad = await client.patch(f"/tenants/{TENANT_A}/opportunities/{oid}", headers=h("rh_a"),
+                                 json={"start_time": "17:00"})
+        assert bad.status_code == 422
+        assert (await client.patch(f"/tenants/{TENANT_A}/opportunities/{oid}", headers=h("colab_a"),
+                                   json={"daily_rate": 1})).status_code in (403, 404)
+
+        r = await client.post(f"/tenants/{TENANT_A}/opportunities/{oid}/publish", headers=h("rh_a"))
+        assert r.status_code == 200, r.text and "notified" in r.json()
+        async with db.system_tx() as conn:
+            o = await conn.fetchrow("select status, daily_rate, published_at, published_by from marketplace.opportunities "
+                                    "where id = $1::uuid", oid)
+        assert o["status"] == "open" and float(o["daily_rate"]) == 175
+        assert o["published_at"] is not None and o["published_by"] is not None
+
+        # publicada não volta a ser editada nem publicada de novo
+        assert (await client.post(f"/tenants/{TENANT_A}/opportunities/{oid}/publish", headers=h("rh_a"))).status_code == 409
+        assert (await client.patch(f"/tenants/{TENANT_A}/opportunities/{oid}", headers=h("rh_a"),
+                                   json={"daily_rate": 200})).status_code == 409
+    finally:
+        await cleanup([oid])

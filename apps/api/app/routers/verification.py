@@ -148,6 +148,15 @@ async def _submit(conn, case, types, extra_missing: list[str]) -> dict:
 
 
 # ---------------------------------------------------------------- profissional
+PAYOUT_LABEL = "Dados para receber"
+
+
+async def _payout_missing(conn, uid: str) -> list[str]:
+    """Sem os dados de repasse (DEC-FIN-E) a verificação não vai para análise: sem verificação não há candidatura."""
+    has = await conn.fetchval("select 1 from professionals.payout_profiles where user_id = $1::uuid", uid)
+    return [] if has else [PAYOUT_LABEL]
+
+
 @router.get("/me/verification")
 async def my_verification(claims: dict = Depends(current_claims)):
     uid = claims["sub"]
@@ -155,7 +164,9 @@ async def my_verification(claims: dict = Depends(current_claims)):
         if not await conn.fetchval("select 1 from professionals.profiles where user_id = $1::uuid", uid):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Crie seu perfil profissional antes da verificação")
         case = await _case(conn, user_id=uid)
-        return _payload(case, await _types(conn, "professional", uid), await _documents(conn, case["id"]))
+        out = _payload(case, await _types(conn, "professional", uid), await _documents(conn, case["id"]))
+        out["missing"] += await _payout_missing(conn, uid)
+        return out
 
 
 @router.post("/me/verification/documents", status_code=201)
@@ -179,7 +190,8 @@ async def my_submit(claims: dict = Depends(current_claims)):
     uid = claims["sub"]
     async with system_tx() as conn:
         case = await _case(conn, user_id=uid)
-        return await _submit(conn, case, await _types(conn, "professional", uid), [])
+        out = await _submit(conn, case, await _types(conn, "professional", uid), await _payout_missing(conn, uid))
+        return out
 
 
 # ---------------------------------------------------------------- empresa (admin da empresa)

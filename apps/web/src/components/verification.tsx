@@ -131,6 +131,125 @@ function StatusBox({ v, who }: { v: Verification; who: "pro" | "company" }) {
 }
 
 // ---------------------------------------------------------------- profissional
+type Payout = { birth_date: string; postal_code: string; street: string; address_number: string; complement: string | null;
+  district: string; address_city: string; address_state: string; monthly_income: number; mei_cnpj: string | null;
+  pix_key_type: "cpf" | "cnpj"; pix_key: string };
+const UFS = "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" ");
+const cepMask = (v: string) => v.replace(/\D/g, "").slice(0, 8).replace(/^(\d{5})(\d)/, "$1-$2");
+
+/** Dados para receber os pagamentos (DEC-FIN-E): o repasse vai por Pix para o CPF (ou CNPJ do MEI) do próprio profissional. */
+function PayoutCard({ editable, onSaved }: { editable: boolean; onSaved: () => void }) {
+  const p = useApi<{ payout: Payout | null }>("/me/professional/payout");
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState<Record<string, string | boolean>>({});
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [cepMsg, setCepMsg] = useState("");
+  if (!p.data) return null;
+  const cur = p.data.payout;
+  /** Com o CEP completo, busca o endereço (pela API da Tavat) e preenche o que achar; número e complemento ficam. */
+  async function onCep(raw: string) {
+    const masked = cepMask(raw);
+    setF((prev) => ({ ...prev, postal_code: masked }));
+    const digits = masked.replace(/\D/g, "");
+    if (digits.length !== 8) { setCepMsg(""); return; }
+    setCepMsg("Buscando endereço…");
+    try {
+      const d = await api<{ street: string; district: string; city: string; state: string }>(`/cep/${digits}`);
+      setF((prev) => prev.postal_code !== masked ? prev : {
+        ...prev, street: d.street || prev.street || "", district: d.district || prev.district || "",
+        address_city: d.city || prev.address_city || "", address_state: d.state || prev.address_state || "" });
+      setCepMsg(d.street ? "" : "CEP geral da cidade: preencha a rua e o bairro.");
+    } catch (x) { setCepMsg(errMsg(x)); }
+  }
+  function start() {
+    setF(cur ? { ...cur, postal_code: cepMask(cur.postal_code), monthly_income: String(cur.monthly_income),
+      complement: cur.complement ?? "", mei: !!cur.mei_cnpj, mei_cnpj: cur.mei_cnpj ? cnpjMask(cur.mei_cnpj) : "", pix_confirmed: false }
+      : { address_state: "", pix_key_type: "cpf", mei: false, pix_confirmed: false });
+    setErr(""); setCepMsg(""); setOpen(true);
+  }
+  const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+    setF({ ...f, [k]: e.target.type === "checkbox" ? (e.target as HTMLInputElement).checked : e.target.value });
+  async function save(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setErr("");
+    try {
+      await api("/me/professional/payout", { method: "PUT", body: JSON.stringify({
+        ...f, monthly_income: Number(String(f.monthly_income).replace(",", ".")),
+        mei_cnpj: f.mei ? f.mei_cnpj : null, pix_key_type: f.mei ? f.pix_key_type : "cpf" }) });
+      setOpen(false); p.reload(); onSaved();
+    } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
+  }
+  return (
+    <div className="v-doc">
+      <div className="v-doc-main">
+        <b>Dados para receber</b>
+        <small>{cur ? `Pagamentos por Pix na chave ${cur.pix_key_type === "cnpj" ? "CNPJ" : "CPF"} ${cur.pix_key} · ${cur.address_city}/${cur.address_state}`
+          : "Data de nascimento, endereço e a chave Pix (seu CPF, ou o CNPJ se você for MEI) para receber pelos trabalhos."}</small>
+      </div>
+      <div className="v-doc-act">
+        {cur && <span className="tag ok">Preenchido</span>}
+        {editable && <button type="button" className={`btn sm${cur ? " ghost" : ""}`} onClick={start}>{cur ? "Alterar" : "Preencher"}</button>}
+      </div>
+      {open && (
+        <Modal title="Dados para receber" onClose={() => setOpen(false)}>
+          <form onSubmit={save} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <Alert>{err}</Alert>
+            <div className="two">
+              <label className="field"><span className="lbl">Data de nascimento</span>
+                <input className="input" type="date" required value={String(f.birth_date ?? "")} onChange={set("birth_date")} /></label>
+              <label className="field"><span className="lbl">Renda mensal aproximada (R$)</span>
+                <input className="input" inputMode="decimal" required value={String(f.monthly_income ?? "")} onChange={set("monthly_income")} /></label>
+            </div>
+            <div className="two">
+              <label className="field"><span className="lbl">CEP</span>
+                <input className="input" inputMode="numeric" autoComplete="postal-code" required value={String(f.postal_code ?? "")}
+                  onChange={(e) => onCep(e.target.value)} />
+                {cepMsg && <small className="muted">{cepMsg}</small>}</label>
+              <label className="field"><span className="lbl">Bairro</span>
+                <input className="input" required value={String(f.district ?? "")} onChange={set("district")} /></label>
+            </div>
+            <label className="field"><span className="lbl">Rua</span>
+              <input className="input" required value={String(f.street ?? "")} onChange={set("street")} /></label>
+            <div className="two">
+              <label className="field"><span className="lbl">Número</span>
+                <input className="input" required placeholder="ou S/N" value={String(f.address_number ?? "")} onChange={set("address_number")} /></label>
+              <label className="field"><span className="lbl">Complemento</span>
+                <input className="input" value={String(f.complement ?? "")} onChange={set("complement")} /></label>
+            </div>
+            <div className="two">
+              <label className="field"><span className="lbl">Cidade</span>
+                <input className="input" required value={String(f.address_city ?? "")} onChange={set("address_city")} /></label>
+              <label className="field"><span className="lbl">UF</span>
+                <select className="input" required value={String(f.address_state ?? "")} onChange={set("address_state")}>
+                  <option value="" disabled>—</option>{UFS.map((u) => <option key={u}>{u}</option>)}</select></label>
+            </div>
+            <label className="ck"><input type="checkbox" checked={!!f.mei} onChange={set("mei")} /> Sou MEI</label>
+            {f.mei && (
+              <div className="two">
+                <label className="field"><span className="lbl">CNPJ do MEI</span>
+                  <input className="input" inputMode="numeric" required value={String(f.mei_cnpj ?? "")}
+                    onChange={(e) => setF({ ...f, mei_cnpj: cnpjMask(e.target.value) })} /></label>
+                <label className="field"><span className="lbl">Receber no Pix do</span>
+                  <select className="input" value={String(f.pix_key_type)} onChange={set("pix_key_type")}>
+                    <option value="cpf">CPF</option><option value="cnpj">CNPJ do MEI</option></select></label>
+              </div>
+            )}
+            <label className="ck">
+              <input type="checkbox" required checked={!!f.pix_confirmed} onChange={set("pix_confirmed")} />
+              <span>Confirmo que meu {f.mei && f.pix_key_type === "cnpj" ? "CNPJ" : "CPF"} está cadastrado como chave Pix numa conta minha. Os pagamentos dos trabalhos vão para essa chave.</span>
+            </label>
+            <p className="muted small">Por segurança, a Tavat só paga na chave Pix do seu próprio documento.</p>
+            <div className="row" style={{ justifyContent: "flex-end" }}>
+              <button type="button" className="btn ghost" onClick={() => setOpen(false)}>Cancelar</button>
+              <button className="btn" disabled={busy}>{busy ? "Salvando…" : "Salvar"}</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
 export function ProVerification({ onBack }: { onBack?: () => void }) {
   const v = useApi<Verification>("/me/verification");
   const [busy, setBusy] = useState(false);
@@ -149,6 +268,7 @@ export function ProVerification({ onBack }: { onBack?: () => void }) {
         {onBack && <button type="button" className="btn ghost sm" onClick={onBack}>Voltar</button>}
       </div>
       <StatusBox v={v.data} who="pro" />
+      <div className="v-docs"><PayoutCard editable={v.data.can_upload} onSaved={() => v.reload()} /></div>
       <DocList v={v.data} base="/me/verification" onChange={() => v.reload()} />
       <Alert>{err}</Alert>
       {v.data.can_upload && (

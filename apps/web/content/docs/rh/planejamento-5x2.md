@@ -68,8 +68,8 @@ A validação é uma ajuda para a decisão, não um parecer jurídico. Convenç�
 
 - **Remanejamento interno**: alguém de outra equipe com a mesma função, que já trabalha naquele dia, cobre a
   lacuna, desde que a equipe de origem continue acima do mínimo.
-- **Marketplace**: abre uma vaga com o serviço e o dia, por exemplo "Vendas e varejo · sábado 06/03" (precisa de
-  área e diária na equipe e data futura). Lacunas que se repetem toda semana pedem alguém na equipe: os
+- **Marketplace**: cria um rascunho de vaga com o serviço e o dia, por exemplo "Vendas e varejo · sábado 06/03" (precisa de
+  área e diária na equipe e data futura). O rascunho só é publicado quando você revisa e publica em **Vagas**. Lacunas que se repetem toda semana pedem alguém na equipe: os
   [limites do marketplace](/docs/marketplace/regras) bloqueiam o mesmo profissional depois de algumas semanas.
 - **Deixar em aberto**.
 

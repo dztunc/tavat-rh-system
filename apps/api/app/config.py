@@ -21,8 +21,9 @@ class Settings(BaseSettings):
     activation_code_ttl_hours: int = 72
     activation_max_attempts: int = 5
 
-    # development: o código de ativação do cadastro volta na resposta (não há WhatsApp ainda).
-    app_env: str = "development"
+    # development | staging | production. O padrão é o mais restritivo: recursos de teste (código de ativação na
+    # resposta, simulação de cobrança) só ligam com APP_ENV=development declarado.
+    app_env: str = "production"
     rate_limit: bool = True
     # Cabeçalho com o IP real do usuário, posto pelo proxy da frente (ex.: cf-connecting-ip atrás da Cloudflare).
     # Só ligue quando a origem aceitar tráfego apenas desse proxy; senão o cabeçalho pode ser forjado.
@@ -59,7 +60,10 @@ class Settings(BaseSettings):
     resend_api_key: str = ""
     email_from: str = "Tavat <nao-responda@tavat.com.br>"
 
-    # Cobrança pelo Asaas. Vazio = modo simulado (nada é cobrado). sandbox | production.
+    # Gateway de cobrança: asaas | simulated. Obrigatório fora do desenvolvimento; em produção só asaas com
+    # ASAAS_ENV=production, chave e token do webhook (app/payments.py, check_config).
+    billing_provider: str = ""
+    # Cobrança pelo Asaas. sandbox | production.
     asaas_api_key: str = ""
     asaas_env: str = "sandbox"
     asaas_webhook_token: str = ""              # o mesmo texto configurado no webhook do painel do Asaas
@@ -67,12 +71,15 @@ class Settings(BaseSettings):
     asaas_nfse_service_code: str = ""
     asaas_nfse_service_name: str = "Licenciamento de software (SaaS)"
     asaas_nfse_iss: float = 0
-    billing_grace_days: int = 7                # dias em atraso até bloquear (a regra também está no banco)
+    # Dias de carência em atraso. Usado só no momento em que a assinatura entra em atraso, para gravar grace_until;
+    # depois disso, banco e API leem apenas essa data (ADR-011).
+    billing_grace_days: int = 7
 
     # Verificação em duas etapas obrigatória para a equipe Tavat no backoffice (desligue só no ambiente local).
     staff_require_2fa: bool = True
     # Verificação (fase 2). CNPJ: brasilapi | simulated. KYC: manual (fila do backoffice) ou o fornecedor contratado.
     cnpj_lookup: str = "brasilapi"
+    cep_lookup: str = "brasilapi"     # brasilapi | simulated (endereço pelo CEP nos dados para receber)
     kyc_provider: str = "manual"
     verification_retention_days: int = 180     # depois da decisão, as imagens são apagadas (fica o resultado)
     # Push (Web Push com VAPID, sem fornecedor). Gere o par com `python -m app.vapid`. Vazio = push simulado (só log).

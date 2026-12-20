@@ -129,8 +129,8 @@ segurança.
 
 | Prioridade | Mudança | Esforço |
 |---|---|---|
-| 1 | Trocar os textos: "diárias faltando", "Com cobertura", "Abrir vagas para as lacunas", comentário do código, docs públicas | Baixo |
-| 2 | A ponte gera rascunho com revisão, em vez de publicar e avisar na hora | Médio |
+| 1 | ✅ Trocar os textos: "diárias faltando", "Com cobertura", "Abrir vagas para as lacunas", comentário do código, docs públicas | Baixo |
+| 2 | ✅ A ponte gera rascunho com revisão, em vez de publicar e avisar na hora (migração 24; registra quem publicou e quando) | Médio |
 | 3 | Classificar a lacuna (imprevista, pico, estrutural) e aplicar o corte de 3 semanas | Médio |
 | 4 | Tirar o marketplace dos recursos do plano; ativação e termos próprios; vaga manual sem plano de escala | Médio |
 | 5 | Menu de formas de resolver a lacuna, com as internas primeiro | Médio |

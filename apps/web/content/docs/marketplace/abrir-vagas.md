@@ -26,19 +26,24 @@ owner: time de Marketplace
 
 ## Vagas a partir das lacunas
 
-Na escala, **Publicar lacunas no marketplace** leva os dados das lacunas para o marketplace sem redigitar e cria
-**uma vaga por dia futuro com turnos sem cobertura**. É uma facilitação opcional: a escala e o marketplace são
-produtos separados.
+Na escala, **Levar lacunas ao marketplace** leva os dados das lacunas para o marketplace sem redigitar e cria
+**um rascunho de vaga por dia futuro com turnos sem cobertura**. É uma facilitação opcional: a escala e o marketplace
+são produtos separados.
+
+O rascunho **não é publicado** e ninguém é avisado. Em **Vagas**, abra cada um, confira o serviço, o valor da diária,
+o horário e as orientações do local, e escolha **Publicar vaga** ou **Descartar**. Só ao publicar os profissionais
+recebem a vaga. A Tavat registra quem publicou e quando.
 
 - título com o serviço e o dia, por exemplo "Vendas e varejo · sábado 06/03" (nunca o nome da equipe: a vaga é uma
   demanda pontual, não um posto da equipe);
 - número de pessoas igual ao que falta;
 - horário do turno padrão (ou 09:00 às 18:00);
-- área e diária das [regras da equipe](/docs/rh/regras) (ou informadas na hora).
+- área e diária sugeridas pelas [regras da equipe](/docs/rh/regras) (ou informadas na hora); o valor final é o
+  que você decide no rascunho.
 
 Sem área e diária, a Tavat pede: "Defina a área e o valor da diária (nas regras da equipe ou aqui)".
 
-O [Planejamento 5x2](/docs/rh/planejamento-5x2) também abre vagas ao aplicar um cenário.
+O [Planejamento 5x2](/docs/rh/planejamento-5x2) também cria rascunhos ao aplicar um cenário.
 
 A vaga descreve o serviço e o local. Ela não leva metas, pausas impostas nem a quem a pessoa se reporta: o profissional
 é autônomo. Veja as [regras do marketplace](/docs/marketplace/regras), inclusive o limite de trabalhos do mesmo

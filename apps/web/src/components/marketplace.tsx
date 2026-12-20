@@ -6,7 +6,8 @@ import { Alert, brl, errMsg, fmtDate, Modal, useApi, WD, weekday } from "./ui";
 
 type Area = { id: number; name: string };
 type OppRow = { id: string; title: string; area: string; work_date: string; start_time: string; end_time: string;
-  slots: number; daily_rate: number; city: string; status: string; source: string; pending: number; hired: number };
+  slots: number; daily_rate: number; city: string; status: string; source: string; pending: number; hired: number;
+  fill_mode?: string };
 type Applicant = { application_id: string; professional_id: string; status: string; display_name: string;
   phone: string | null; headline: string | null; daily_rate: number | null; avg_rating: number | null; jobs_done: number;
   message: string | null; engagement_id: string | null; engagement_status: string | null };
@@ -14,7 +15,7 @@ type Candidate = { professional_id: string; display_name: string; headline: stri
   distance_km: number | null; avg_rating: number | null; jobs_done: number; applied: boolean };
 
 const OPP_STATUS: Record<string, [string, string]> = {
-  open: ["Aberta", "acc"], filled: ["Preenchida", "ok"], cancelled: ["Cancelada", ""], closed: ["Encerrada", ""],
+  draft: ["Rascunho", "warn"], open: ["Aberta", "acc"], filled: ["Preenchida", "ok"], cancelled: ["Cancelada", ""], closed: ["Encerrada", ""],
 };
 const ENG_STATUS: Record<string, string> = {
   confirmed: "Confirmado", checked_in: "Em trabalho", completed: "Concluído", no_show: "Não compareceu", cancelled: "Cancelado",
@@ -33,6 +34,13 @@ export function CompanyOpportunities({ tenantId }: { tenantId: string }) {
         <button className="btn" onClick={() => setCreating(true)}>Nova vaga</button>
       </div>
       <Alert>{list.error}</Alert>
+      {!!list.data?.filter((o) => o.status === "draft").length && (
+        <div className="alert info" style={{ marginBottom: 12 }}>
+          <b>{list.data.filter((o) => o.status === "draft").length} rascunho(s) para revisar.</b> Vieram da escala e ainda
+          não foram publicados: ninguém foi avisado. Abra cada um, confira o serviço, o valor e as orientações e publique
+          só o que fizer sentido.
+        </div>
+      )}
       <div className="card scroll">
         {!list.data ? <p className="muted">Carregando…</p> : !list.data.length ? (
           <p className="muted">Nenhuma vaga ainda. Crie uma ou abra vagas a partir das lacunas de uma escala.</p>
@@ -46,7 +54,7 @@ export function CompanyOpportunities({ tenantId }: { tenantId: string }) {
                   <td>{weekday(o.work_date)} {fmtDate(o.work_date)}<br /><span className="muted small">{o.start_time}–{o.end_time}</span></td>
                   <td>{brl(o.daily_rate)}</td>
                   <td>{o.hired}/{o.slots}</td>
-                  <td>{o.pending ? <span className="tag acc">{o.pending} novos</span> : "—"}</td>
+                  <td>{o.status === "draft" ? "—" : o.pending ? <span className="tag acc">{o.pending} novos</span> : "—"}</td>
                   <td><span className={`tag ${OPP_STATUS[o.status]?.[1]}`}>{OPP_STATUS[o.status]?.[0]}</span></td>
                 </tr>
               ))}
@@ -130,7 +138,7 @@ function NewOpportunity({ tenantId, onClose }: { tenantId: string; onClose: (id?
 }
 
 function OpportunityDetail({ tenantId, id, onClose }: { tenantId: string; id: string; onClose: () => void }) {
-  const d = useApi<{ opportunity: OppRow & { description: string | null; fill_mode?: string }; applicants: Applicant[]; candidates: Candidate[] }>(
+  const d = useApi<{ opportunity: OppRow & { description: string | null; fill_mode?: string; site_notes?: string | null }; applicants: Applicant[]; candidates: Candidate[] }>(
     `/tenants/${tenantId}/opportunities/${id}`);
   const [msg, setMsg] = useState<{ kind: "err" | "ok"; text: string } | null>(null);
   const [review, setReview] = useState<string | null>(null);
@@ -146,10 +154,12 @@ function OpportunityDetail({ tenantId, id, onClose }: { tenantId: string; id: st
     <Modal title={o.title} onClose={onClose} wide>
       <p className="muted">{o.area} · {weekday(o.work_date)} {fmtDate(o.work_date)} · {o.start_time}–{o.end_time} · {o.city} · <b>{brl(o.daily_rate)}</b> · {o.slots} vaga(s)</p>
       {msg && <div style={{ marginTop: 10 }}><Alert kind={msg.kind}>{msg.text}</Alert></div>}
-      {o.fill_mode === "instant"
+      {o.status === "draft" && <DraftReview tenantId={tenantId} o={o} onDone={(text) => { setMsg({ kind: "ok", text }); d.reload(); }}
+        onError={(text) => setMsg({ kind: "err", text })} />}
+      {o.status === "draft" ? null : o.fill_mode === "instant"
         ? <p className="muted small" style={{ marginTop: 10 }}><b>Aceite imediato:</b> os 10 profissionais mais bem avaliados recebem primeiro; aos 2 min, todos os compatíveis; aos 10 min, o feed. Quem aceitar primeiro leva, e você recebe um aviso.</p>
         : <h3 style={{ margin: "16px 0 8px" }}>Candidaturas</h3>}
-      {o.fill_mode === "instant" ? null : !d.data.applicants.length ? <p className="muted small">Ninguém se candidatou ainda.</p> : (
+      {o.status === "draft" || o.fill_mode === "instant" ? null : !d.data.applicants.length ? <p className="muted small">Ninguém se candidatou ainda.</p> : (
         <ul className="people">
           {d.data.applicants.map((a) => (
             <li key={a.application_id}>
@@ -214,6 +224,73 @@ function OpportunityDetail({ tenantId, id, onClose }: { tenantId: string; id: st
 
 /* ============================================================ profissional (perfil; o app fica em pro.tsx) */
 export type ProProfileData = Profile;
+/* Rascunho vindo da escala: a empresa decide o valor e as orientações e escolhe publicar (ou descartar). */
+function DraftReview({ tenantId, o, onDone, onError }: {
+  tenantId: string; o: OppRow & { description: string | null; fill_mode?: string; site_notes?: string | null };
+  onDone: (text: string) => void; onError: (text: string) => void;
+}) {
+  const [f, setF] = useState({ title: o.title, description: o.description ?? "", site_notes: o.site_notes ?? "",
+    daily_rate: o.daily_rate, slots: o.slots, start_time: o.start_time.slice(0, 5), end_time: o.end_time.slice(0, 5),
+    fill_mode: (o.fill_mode ?? "instant") as "instant" | "review" });
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setF({ ...f, [k]: e.target.type === "number" ? +e.target.value : e.target.value });
+  const base = `/tenants/${tenantId}/opportunities/${o.id}`;
+  async function save() {
+    await api(base, { method: "PATCH", body: JSON.stringify({ ...f, description: f.description.trim() || null,
+      site_notes: f.site_notes.trim() || null }) });
+  }
+  async function run(kind: "save" | "publish" | "discard") {
+    setBusy(true);
+    try {
+      if (kind === "discard") {
+        await api(`${base}/cancel`, { method: "POST", body: "{}" });
+        return onDone("Rascunho descartado. Nenhum profissional foi avisado.");
+      }
+      await save();
+      if (kind === "save") return onDone("Rascunho salvo.");
+      const r = await api<{ notified: number }>(`${base}/publish`, { method: "POST", body: "{}" });
+      onDone(`Vaga publicada. ${r.notified} profissional(is) avisado(s).`);
+    } catch (e) { onError(errMsg(e)); } finally { setBusy(false); }
+  }
+  return (
+    <div className="card" style={{ marginTop: 12 }}>
+      <h3>Revisar antes de publicar</h3>
+      <p className="muted small" style={{ margin: "4px 0 10px" }}>Este rascunho veio da escala. Publicar é uma escolha
+        sua: confira o serviço e o valor. Se a falta se repete toda semana, o caminho é ter alguém na equipe.</p>
+      <label className="field"><span className="lbl">Título</span>
+        <input className="input" value={f.title} onChange={set("title")} minLength={3} maxLength={120} /></label>
+      <div className="two">
+        <label className="field"><span className="lbl">Diária (R$)</span>
+          <input className="input" type="number" min={5} step="5" value={f.daily_rate} onChange={set("daily_rate")} /></label>
+        <label className="field"><span className="lbl">Quantas pessoas</span>
+          <input className="input" type="number" min={1} value={f.slots} onChange={set("slots")} /></label>
+      </div>
+      <div className="two">
+        <label className="field"><span className="lbl">Início</span><input className="input" type="time" value={f.start_time} onChange={set("start_time")} /></label>
+        <label className="field"><span className="lbl">Fim</span><input className="input" type="time" value={f.end_time} onChange={set("end_time")} /></label>
+      </div>
+      <label className="field"><span className="lbl">O que precisa ser feito</span>
+        <input className="input" value={f.description} onChange={set("description")} maxLength={500} /></label>
+      <label className="field"><span className="lbl">Orientações do local (opcional)</span>
+        <input className="input" value={f.site_notes} onChange={set("site_notes")} maxLength={1000}
+          placeholder="Ex.: apresentar-se na recepção; sapato fechado por norma de segurança" /></label>
+      <fieldset className="fill-mode">
+        <legend className="lbl">Como preencher</legend>
+        <label className={f.fill_mode === "instant" ? "on" : ""}><input type="radio" name="dfill" checked={f.fill_mode === "instant"} onChange={() => setF({ ...f, fill_mode: "instant" })} />
+          <b>Aceite imediato</b><span>Quem aceitar primeiro leva.</span></label>
+        <label className={f.fill_mode === "review" ? "on" : ""}><input type="radio" name="dfill" checked={f.fill_mode === "review"} onChange={() => setF({ ...f, fill_mode: "review" })} />
+          <b>Escolher entre candidatos</b><span>Você escolhe quem vai.</span></label>
+      </fieldset>
+      <div className="row" style={{ justifyContent: "flex-end", marginTop: 8 }}>
+        <button className="btn ghost" disabled={busy} onClick={() => run("discard")}>Descartar</button>
+        <button className="btn ghost" disabled={busy} onClick={() => run("save")}>Salvar rascunho</button>
+        <button className="btn" disabled={busy} onClick={() => run("publish")}>Publicar vaga</button>
+      </div>
+    </div>
+  );
+}
+
 type Profile = { headline: string | null; bio: string | null; city: string; state: string; max_distance_km: number;
   daily_rate: number | null; hourly_rate: number | null; status: string; areas: Area[];
   slots: { weekday: number; start_time: string; end_time: string }[]; share_availability: boolean;

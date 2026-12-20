@@ -48,8 +48,9 @@ Cada colaborador vê a escala em **Minha escala** e toca em **Estou ciente**. Vo
 ## Lacunas
 
 Dias abaixo do mínimo ficam com turnos sem cobertura. A empresa decide como resolver (trocar folgas, remanejar,
-contratar). Se quiser, pode levá-los ao marketplace: em **Publicar lacunas no marketplace**, a Tavat cria uma vaga por dia futuro
-com déficit, já com o número de pessoas que faltam. Veja [Abrir vagas e cobrir lacunas](/docs/marketplace/abrir-vagas).
+contratar). Se quiser, pode levá-los ao marketplace: em **Levar lacunas ao marketplace**, a Tavat cria um rascunho
+de vaga por dia futuro com turnos sem cobertura, já com o número de pessoas que faltam. Nada é publicado até você
+revisar e publicar cada rascunho em **Vagas**. Veja [Abrir vagas e cobrir lacunas](/docs/marketplace/abrir-vagas).
 
 :::planejado Notificações
 A equipe ainda não recebe aviso por WhatsApp ou push quando a escala é publicada: ela vê ao abrir o app.

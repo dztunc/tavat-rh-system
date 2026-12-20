@@ -137,7 +137,7 @@ function FixForm({ m, onClose }: { m: Mine; onClose: (ok?: boolean) => void }) {
   const todays = m.punches.filter((p) => !p.superseded);
   return (
     <Modal title="Pedir correção do ponto" onClose={() => onClose()}>
-      <p className="muted small">O gerente aprova ou recusa. A marcação original nunca é apagada: a correção fica ao lado dela.</p>
+      <p className="muted small" style={{ marginBottom: 12 }}>O gerente aprova ou recusa. A marcação original nunca é apagada: a correção fica ao lado dela.</p>
       <div className="two">
         <label className="field"><span className="lbl">Dia</span>
           <input className="input" type="date" max={today} value={f.work_date} onChange={(e) => setF({ ...f, work_date: e.target.value, punch_id: "" })} /></label>

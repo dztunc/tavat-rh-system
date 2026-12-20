@@ -1,0 +1,82 @@
+---
+title: Planejamento 5x2
+description: Simule a mudança para o 5x2 numa unidade, compare três cenários, valide a CLT e aplique.
+order: 8
+audience: RH e administradores
+plan: Demonstração, POC, Essencial, Profissional e Rede
+status: disponivel
+updated: 2026-12-19
+owner: time de Escalas
+---
+
+O Planejamento 5x2 responde à pergunta que vem antes da escala: **com as pessoas que tenho, consigo funcionar no
+5x2? Quantos dias ficam descobertos e quanto custa cobrir?**
+
+## Experimente a lógica
+
+:::live escala-5x2
+:::
+
+## Os três cenários
+
+Para cada equipe (função) da unidade, a Tavat calcula:
+
+| Cenário | Como funciona |
+|---|---|
+| **Simples** | Todos folgam no mesmo dia, além dos dias em que a loja fecha. Fácil de entender, cobre pouco. |
+| **Revezamento** | O motor espalha as folgas para cobrir mais dias. Você pode indicar dias preferidos para as lacunas. |
+| **Coberto** | O revezamento mais vagas no marketplace para fechar as lacunas, com custo estimado (diárias + 15%). |
+
+## O que você informa
+
+| Campo | Padrão |
+|---|---|
+| Mês | |
+| Dias de funcionamento | segunda a sábado |
+| Início do turno e horas por dia | 09:00, 8 h (até 12) |
+| Intervalo | 60 min |
+| Limite semanal | 44 h (até 60) |
+| Horas semanais de hoje | 44 (para comparar com o 6x1) |
+| Dia de folga no cenário simples | sábado |
+| Dias preferidos para lacunas | nenhum |
+| Pessoas necessárias por equipe e dia | todas da equipe |
+| Diária por equipe | a das regras da equipe |
+
+## Validação CLT
+
+Cada cenário passa por 8 checagens:
+
+| Checagem | Regra |
+|---|---|
+| 5x2 | duas folgas por semana |
+| Jornada semanal | até o limite informado |
+| Jornada diária | até 8 h |
+| Intervalo | 60 min acima de 6 h; 15 min acima de 4 h |
+| Interjornada | pelo menos 11 h entre jornadas |
+| Dias seguidos | até o máximo da equipe |
+| Domingos | só conta se a loja abre aos domingos |
+| Ausências e loja fechada | ninguém escalado |
+
+:::nota
+A validação é uma ajuda para a decisão, não um parecer jurídico. Convenções coletivas podem ter regras próprias.
+:::
+
+## Aplicar
+
+**Aplicar** transforma o cenário em escala real: cria **um rascunho por equipe** (nota "Planejamento
+(revezamento)"). Para cada lacuna você escolhe:
+
+- **Remanejamento interno**: alguém de outra equipe com a mesma função, que já trabalha naquele dia, cobre a
+  lacuna, desde que a equipe de origem continue acima do mínimo.
+- **Marketplace**: abre uma vaga "{equipe} · cobertura 5x2" (precisa de área e diária na equipe e data futura).
+- **Deixar em aberto**.
+
+Nada é publicado automaticamente: revise os rascunhos em **Escalas**.
+
+:::planejado
+Ainda não é possível desfazer um remanejamento depois de aplicado. Simule de novo se precisar mudar.
+:::
+
+:::api planner POST /tenants/{tenant_id}/branches/{branch_id}/plans
+Simula. Cada simulação fica salva; a lista traz as últimas 30.
+:::

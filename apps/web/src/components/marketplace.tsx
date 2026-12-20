@@ -1,0 +1,275 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { api } from "@/lib/api";
+import { Alert, brl, errMsg, fmtDate, Modal, useApi, WD, weekday } from "./ui";
+
+type Area = { id: number; name: string };
+type OppRow = { id: string; title: string; area: string; work_date: string; start_time: string; end_time: string;
+  slots: number; daily_rate: number; city: string; status: string; source: string; pending: number; hired: number };
+type Applicant = { application_id: string; professional_id: string; status: string; display_name: string;
+  phone: string | null; headline: string | null; daily_rate: number | null; avg_rating: number | null; jobs_done: number;
+  message: string | null; engagement_id: string | null; engagement_status: string | null };
+type Candidate = { professional_id: string; display_name: string; headline: string | null; daily_rate: number | null;
+  distance_km: number | null; avg_rating: number | null; jobs_done: number; applied: boolean };
+
+const OPP_STATUS: Record<string, [string, string]> = {
+  open: ["Aberta", "acc"], filled: ["Preenchida", "ok"], cancelled: ["Cancelada", ""], closed: ["Encerrada", ""],
+};
+const ENG_STATUS: Record<string, string> = {
+  confirmed: "Confirmado", checked_in: "Em trabalho", completed: "Concluído", no_show: "Não compareceu", cancelled: "Cancelado",
+};
+const stars = (r: number | null) => (r == null ? "novo" : `★ ${r.toFixed(1)}`);
+
+/* ============================================================ empresa */
+export function CompanyOpportunities({ tenantId }: { tenantId: string }) {
+  const list = useApi<OppRow[]>(`/tenants/${tenantId}/opportunities`);
+  const [open, setOpen] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  return (
+    <>
+      <div className="row" style={{ marginBottom: 12 }}>
+        <p className="muted" style={{ flex: 1 }}>Vagas avulsas para cobrir faltas. Profissionais da região se candidatam; você escolhe.</p>
+        <button className="btn" onClick={() => setCreating(true)}>Nova vaga</button>
+      </div>
+      <Alert>{list.error}</Alert>
+      <div className="card scroll">
+        {!list.data ? <p className="muted">Carregando…</p> : !list.data.length ? (
+          <p className="muted">Nenhuma vaga ainda. Crie uma ou abra vagas a partir das lacunas de uma escala.</p>
+        ) : (
+          <table className="tbl">
+            <thead><tr><th>Vaga</th><th>Data</th><th>Diária</th><th>Vagas</th><th>Candidatos</th><th>Status</th></tr></thead>
+            <tbody>
+              {list.data.map((o) => (
+                <tr key={o.id} className="click" onClick={() => setOpen(o.id)}>
+                  <td><b>{o.title}</b><br /><span className="muted small">{o.area} · {o.city}{o.source === "coverage_gap" ? " · da escala" : ""}</span></td>
+                  <td>{weekday(o.work_date)} {fmtDate(o.work_date)}<br /><span className="muted small">{o.start_time}–{o.end_time}</span></td>
+                  <td>{brl(o.daily_rate)}</td>
+                  <td>{o.hired}/{o.slots}</td>
+                  <td>{o.pending ? <span className="tag acc">{o.pending} novos</span> : "—"}</td>
+                  <td><span className={`tag ${OPP_STATUS[o.status]?.[1]}`}>{OPP_STATUS[o.status]?.[0]}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {open && <OpportunityDetail tenantId={tenantId} id={open} onClose={() => { setOpen(null); list.reload(); }} />}
+      {creating && <NewOpportunity tenantId={tenantId} onClose={(id) => { setCreating(false); list.reload(); if (id) setOpen(id); }} />}
+    </>
+  );
+}
+
+function NewOpportunity({ tenantId, onClose }: { tenantId: string; onClose: (id?: string) => void }) {
+  const areas = useApi<Area[]>("/areas");
+  const org = useApi<{ branches: { id: string; name: string; city: string | null }[] }>(`/tenants/${tenantId}/org`);
+  const [f, setF] = useState({ title: "", area_id: "", work_date: "", start_time: "10:00", end_time: "18:00",
+    slots: 1, daily_rate: 150, branch_id: "", description: "" });
+  const [msg, setMsg] = useState("");
+  useEffect(() => { if (org.data?.branches[0] && !f.branch_id) setF((x) => ({ ...x, branch_id: org.data!.branches[0].id })); },
+    [org.data, f.branch_id]);
+  async function save(e: React.FormEvent) {
+    e.preventDefault(); setMsg("");
+    try {
+      const r = await api<{ id: string; compatible_professionals: number }>(`/tenants/${tenantId}/opportunities`, {
+        method: "POST", body: JSON.stringify({ ...f, area_id: +f.area_id, branch_id: f.branch_id || null,
+          description: f.description || null }) });
+      onClose(r.id);
+    } catch (err) { setMsg(errMsg(err)); }
+  }
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+    setF({ ...f, [k]: e.target.type === "number" ? +e.target.value : e.target.value });
+  return (
+    <Modal title="Nova vaga" onClose={() => onClose()} wide>
+      <form onSubmit={save}>
+        <label className="field"><span className="lbl">Título</span>
+          <input className="input" required minLength={3} value={f.title} onChange={set("title")} placeholder="Ex.: Vendedora para sábado" /></label>
+        <div className="two">
+          <label className="field"><span className="lbl">Área</span>
+            <select className="input" required value={f.area_id} onChange={set("area_id")}>
+              <option value="">Escolha</option>{areas.data?.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select></label>
+          <label className="field"><span className="lbl">Unidade</span>
+            <select className="input" value={f.branch_id} onChange={set("branch_id")}>
+              {org.data?.branches.map((b) => <option key={b.id} value={b.id}>{b.name}{b.city ? ` · ${b.city}` : ""}</option>)}
+            </select></label>
+        </div>
+        <div className="two">
+          <label className="field"><span className="lbl">Data</span>
+            <input className="input" type="date" required value={f.work_date} onChange={set("work_date")} /></label>
+          <div className="two">
+            <label className="field"><span className="lbl">Início</span><input className="input" type="time" value={f.start_time} onChange={set("start_time")} /></label>
+            <label className="field"><span className="lbl">Fim</span><input className="input" type="time" value={f.end_time} onChange={set("end_time")} /></label>
+          </div>
+        </div>
+        <div className="two">
+          <label className="field"><span className="lbl">Quantas pessoas</span><input className="input" type="number" min={1} value={f.slots} onChange={set("slots")} /></label>
+          <label className="field"><span className="lbl">Diária (R$)</span><input className="input" type="number" min={1} step="5" value={f.daily_rate} onChange={set("daily_rate")} /></label>
+        </div>
+        <label className="field"><span className="lbl">Descrição (opcional)</span>
+          <input className="input" value={f.description} onChange={set("description")} /></label>
+        <p className="muted small">A Tavat retém 15% de comissão sobre a diária na conclusão do trabalho.</p>
+        <Alert>{msg}</Alert>
+        <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn">Publicar vaga</button></div>
+      </form>
+    </Modal>
+  );
+}
+
+function OpportunityDetail({ tenantId, id, onClose }: { tenantId: string; id: string; onClose: () => void }) {
+  const d = useApi<{ opportunity: OppRow & { description: string | null }; applicants: Applicant[]; candidates: Candidate[] }>(
+    `/tenants/${tenantId}/opportunities/${id}`);
+  const [msg, setMsg] = useState<{ kind: "err" | "ok"; text: string } | null>(null);
+  const [review, setReview] = useState<string | null>(null);
+  const [rating, setRating] = useState(5);
+  async function run(path: string, body: object, ok: string) {
+    setMsg(null);
+    try { await api(path, { method: "POST", body: JSON.stringify(body) }); setMsg({ kind: "ok", text: ok }); d.reload(); }
+    catch (e) { setMsg({ kind: "err", text: errMsg(e) }); }
+  }
+  if (!d.data) return <Modal title="Vaga" onClose={onClose}><p className="muted">{d.error || "Carregando…"}</p></Modal>;
+  const o = d.data.opportunity;
+  return (
+    <Modal title={o.title} onClose={onClose} wide>
+      <p className="muted">{o.area} · {weekday(o.work_date)} {fmtDate(o.work_date)} · {o.start_time}–{o.end_time} · {o.city} · <b>{brl(o.daily_rate)}</b> · {o.slots} vaga(s)</p>
+      {msg && <div style={{ marginTop: 10 }}><Alert kind={msg.kind}>{msg.text}</Alert></div>}
+      <h3 style={{ margin: "16px 0 8px" }}>Candidaturas</h3>
+      {!d.data.applicants.length ? <p className="muted small">Ninguém se candidatou ainda.</p> : (
+        <ul className="people">
+          {d.data.applicants.map((a) => (
+            <li key={a.application_id}>
+              <div style={{ flex: 1 }}>
+                <b>{a.display_name}</b> <span className="muted small">{stars(a.avg_rating)} · {a.jobs_done} trabalhos</span>
+                {a.headline && <div className="small">{a.headline}</div>}
+                {a.message && <div className="small muted">“{a.message}”</div>}
+                {a.phone && <div className="small">WhatsApp: {a.phone}</div>}
+              </div>
+              {a.status === "applied" && o.status === "open" && (
+                <>
+                  <button className="btn sm" onClick={() => run(`/tenants/${tenantId}/applications/${a.application_id}`, { decision: "accept" }, "Profissional confirmado.")}>Aceitar</button>
+                  <button className="btn ghost sm" onClick={() => run(`/tenants/${tenantId}/applications/${a.application_id}`, { decision: "reject" }, "Candidatura recusada.")}>Recusar</button>
+                </>
+              )}
+              {a.status === "rejected" && <span className="tag">Recusada</span>}
+              {a.status === "withdrawn" && <span className="tag">Desistiu</span>}
+              {a.engagement_id && (
+                <>
+                  <span className="tag ok">{ENG_STATUS[a.engagement_status ?? ""] ?? a.engagement_status}</span>
+                  {(a.engagement_status === "confirmed" || a.engagement_status === "checked_in") && (
+                    <button className="btn sm" onClick={() => run(`/tenants/${tenantId}/engagements/${a.engagement_id}`, { action: "complete" }, "Trabalho concluído.")}>Concluir</button>)}
+                  {a.engagement_status === "confirmed" && (
+                    <button className="btn ghost sm" onClick={() => run(`/tenants/${tenantId}/engagements/${a.engagement_id}`, { action: "no_show" }, "Falta registrada.")}>Não veio</button>)}
+                  {a.engagement_status === "completed" && (
+                    <button className="btn ghost sm" onClick={() => setReview(a.engagement_id)}>Avaliar</button>)}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {review && (
+        <div className="row card" style={{ marginTop: 10 }}>
+          <span>Nota</span>
+          <select className="input" style={{ width: 90 }} value={rating} onChange={(e) => setRating(+e.target.value)}>
+            {[5, 4, 3, 2, 1].map((n) => <option key={n}>{n}</option>)}
+          </select>
+          <button className="btn sm" onClick={() => { run(`/tenants/${tenantId}/engagements/${review}`, { action: "review", rating }, "Avaliação enviada."); setReview(null); }}>Enviar</button>
+        </div>
+      )}
+      <h3 style={{ margin: "16px 0 8px" }}>Profissionais compatíveis na região</h3>
+      {!d.data.candidates.length ? <p className="muted small">Nenhum profissional disponível com essa área, dia e distância.</p> : (
+        <ul className="people">
+          {d.data.candidates.map((c) => (
+            <li key={c.professional_id}>
+              <div style={{ flex: 1 }}><b>{c.display_name}</b> <span className="muted small">{stars(c.avg_rating)} · {c.jobs_done} trabalhos{c.distance_km != null ? ` · ${c.distance_km} km` : ""}</span>
+                {c.headline && <div className="small">{c.headline}</div>}</div>
+              {c.applied ? <span className="tag acc">Candidatou-se</span> : <span className="muted small">vê a vaga no app</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {o.status === "open" && (
+        <div className="row" style={{ justifyContent: "flex-end", marginTop: 14 }}>
+          <button className="btn ghost sm" onClick={() => run(`/tenants/${tenantId}/opportunities/${id}/cancel`, {}, "Vaga cancelada.")}>Cancelar vaga</button>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/* ============================================================ profissional (perfil; o app fica em pro.tsx) */
+export type ProProfileData = Profile;
+type Profile = { headline: string | null; bio: string | null; city: string; state: string; max_distance_km: number;
+  daily_rate: number | null; hourly_rate: number | null; status: string; areas: Area[];
+  slots: { weekday: number; start_time: string; end_time: string }[]; share_availability: boolean;
+  avg_rating: number | null; jobs_done: number };
+
+export function ProProfile({ current, onSaved }: { current: Profile | null; onSaved: () => void }) {
+  const areas = useApi<Area[]>("/areas");
+  const cities = useApi<{ name: string; state: string }[]>("/cities");
+  const [f, setF] = useState(() => ({
+    headline: current?.headline ?? "", city: current?.city ?? "", state: current?.state ?? "",
+    max_distance_km: current?.max_distance_km ?? 15, daily_rate: current?.daily_rate ?? "",
+    area_ids: current?.areas.map((a) => a.id) ?? [] as number[],
+    days: new Set(current?.slots.map((s) => s.weekday) ?? []),
+    start: current?.slots[0]?.start_time ?? "08:00", end: current?.slots[0]?.end_time ?? "18:00",
+    share: current?.share_availability ?? true, active: current ? current.status === "active" : true,
+  }));
+  const [msg, setMsg] = useState("");
+  async function save(e: React.FormEvent) {
+    e.preventDefault(); setMsg("");
+    if (!f.area_ids.length) return setMsg("Escolha ao menos uma área.");
+    try {
+      await api("/me/professional", { method: "PUT", body: JSON.stringify({
+        headline: f.headline || null, city: f.city, state: f.state, max_distance_km: f.max_distance_km,
+        daily_rate: f.daily_rate === "" ? null : +f.daily_rate, area_ids: f.area_ids,
+        slots: [...f.days].map((w) => ({ weekday: w, start_time: f.start, end_time: f.end })),
+        share_availability: f.share, active: f.active }) });
+      onSaved();
+    } catch (err) { setMsg(errMsg(err)); }
+  }
+  return (
+    <form className="card" onSubmit={save}>
+      <label className="field"><span className="lbl">Como você se apresenta</span>
+        <input className="input" value={f.headline} maxLength={120} placeholder="Ex.: Vendedora com experiência em shopping"
+          onChange={(e) => setF({ ...f, headline: e.target.value })} /></label>
+      <div className="two">
+        <label className="field"><span className="lbl">Cidade</span>
+          <select className="input" required value={`${f.city}|${f.state}`}
+            onChange={(e) => { const [city, state] = e.target.value.split("|"); setF({ ...f, city, state }); }}>
+            <option value="|">Escolha</option>
+            {cities.data?.map((c) => <option key={c.name} value={`${c.name}|${c.state}`}>{c.name} · {c.state}</option>)}
+          </select></label>
+        <label className="field"><span className="lbl">Até quantos km de casa</span>
+          <input className="input" type="number" min={1} max={500} value={f.max_distance_km}
+            onChange={(e) => setF({ ...f, max_distance_km: +e.target.value })} /></label>
+      </div>
+      <span className="lbl">Áreas</span>
+      <div className="chips" style={{ margin: "6px 0 14px" }}>
+        {areas.data?.map((a) => (
+          <button type="button" key={a.id} className={`chip ${f.area_ids.includes(a.id) ? "on" : ""}`}
+            onClick={() => setF({ ...f, area_ids: f.area_ids.includes(a.id) ? f.area_ids.filter((x) => x !== a.id) : [...f.area_ids, a.id] })}>{a.name}</button>
+        ))}
+      </div>
+      <span className="lbl">Dias livres</span>
+      <div className="chips" style={{ margin: "6px 0 10px" }}>
+        {WD.map((d, i) => (
+          <button type="button" key={d} className={`chip ${f.days.has(i) ? "on" : ""}`}
+            onClick={() => { const s = new Set(f.days); if (s.has(i)) s.delete(i); else s.add(i); setF({ ...f, days: s }); }}>{d}</button>
+        ))}
+      </div>
+      <div className="two">
+        <label className="field"><span className="lbl">Das</span><input className="input" type="time" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} /></label>
+        <label className="field"><span className="lbl">Até</span><input className="input" type="time" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} /></label>
+      </div>
+      <label className="field"><span className="lbl">Diária pretendida (R$, opcional)</span>
+        <input className="input" type="number" min={0} step="5" value={f.daily_rate}
+          onChange={(e) => setF({ ...f, daily_rate: e.target.value === "" ? "" : +e.target.value })} /></label>
+      <label className="ck"><input type="checkbox" checked={f.share} onChange={(e) => setF({ ...f, share: e.target.checked })} /> Compartilhar minha disponibilidade com empresas no marketplace</label>
+      <label className="ck"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Estou disponível para receber vagas</label>
+      <p className="muted small" style={{ margin: "8px 0" }}>Empresas onde você tem carteira assinada não aparecem para você como freela (regra da CLT).</p>
+      <Alert>{msg}</Alert>
+      <button className="btn full">Salvar perfil</button>
+    </form>
+  );
+}

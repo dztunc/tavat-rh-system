@@ -1,0 +1,98 @@
+# Produção (VPS Hostinger + Supabase Cloud): HTTPS com Let's Encrypt, sem painel do Traefik.
+# Requer no .env: LANDING_DOMAIN, APP_DOMAIN, ACME_EMAIL, DATABASE_URL e as chaves do Supabase Cloud.
+
+x-api-env: &api-env
+  DATABASE_URL: ${DATABASE_URL:?defina DATABASE_URL (Supabase Cloud, pooler) no .env}
+  SUPABASE_URL: ${SUPABASE_URL:?defina SUPABASE_URL no .env}
+  SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:?}
+  SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:?}
+  SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:-}
+  REDIS_URL: redis://redis:6379/0
+  APP_ENV: ${APP_ENV:-production}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-opus-5-5}
+  CORS_ORIGINS: https://${APP_DOMAIN}
+  CLICKUP_API_TOKEN: ${CLICKUP_API_TOKEN:-}
+  CLICKUP_LIST_ID: ${CLICKUP_LIST_ID:-}
+  CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-}
+  APP_URL: https://${APP_DOMAIN}
+  WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
+  WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+  WHATSAPP_TEMPLATE_CODE: ${WHATSAPP_TEMPLATE_CODE:-tavat_codigo}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  EMAIL_FROM: ${EMAIL_FROM:-Tavat <nao-responda@tavat.com.br>}
+  ASAAS_API_KEY: ${ASAAS_API_KEY:-}
+  ASAAS_ENV: ${ASAAS_ENV:-production}
+  ASAAS_WEBHOOK_TOKEN: ${ASAAS_WEBHOOK_TOKEN:-}
+  ASAAS_NFSE_SERVICE_CODE: ${ASAAS_NFSE_SERVICE_CODE:-}
+  ASAAS_NFSE_ISS: ${ASAAS_NFSE_ISS:-0}
+  STAFF_REQUIRE_2FA: ${STAFF_REQUIRE_2FA:-true}
+  SENTRY_DSN: ${SENTRY_DSN:-}
+
+services:
+  traefik:
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL:?defina ACME_EMAIL no .env}
+      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.le.acme.httpchallenge.entrypoint=web
+      - --ping=true
+    ports: !override
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - letsencrypt:/letsencrypt
+
+  web:
+    environment:
+      APP_URL: https://${APP_DOMAIN:?defina APP_DOMAIN no .env}
+    labels: !override
+      - traefik.enable=true
+      - traefik.http.routers.web.rule=Host(`${LANDING_DOMAIN:?defina LANDING_DOMAIN no .env}`) || Host(`${APP_DOMAIN}`)
+      - traefik.http.routers.web.entrypoints=websecure
+      - traefik.http.routers.web.tls.certresolver=le
+      - traefik.http.routers.web.priority=1
+      - traefik.http.services.web.loadbalancer.server.port=3000
+
+  api:
+    environment: *api-env
+    extra_hosts: !reset []
+    labels: !override
+      - traefik.enable=true
+      - traefik.http.routers.api.rule=Host(`${APP_DOMAIN}`) && PathPrefix(`/api`)
+      - traefik.http.routers.api.entrypoints=websecure
+      - traefik.http.routers.api.tls.certresolver=le
+      - traefik.http.routers.api.priority=10
+      - traefik.http.routers.api.middlewares=api-strip
+      - traefik.http.middlewares.api-strip.stripprefix.prefixes=/api
+      - traefik.http.services.api.loadbalancer.server.port=8000
+      - traefik.docker.network=tavat_edge
+
+  worker:
+    environment: *api-env
+    extra_hosts: !reset []
+
+  # Cópia diária do banco (pg_dump) guardada na VPS por BACKUP_KEEP_DAYS dias; ver docs/operacao.md.
+  backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    entrypoint: ["sh", "/ops/backup.sh"]
+    environment:
+      DATABASE_URL: ${BACKUP_DATABASE_URL:-${DATABASE_URL}}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-6}
+      BACKUP_HEALTHCHECK_URL: ${BACKUP_HEALTHCHECK_URL:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    volumes:
+      - ./ops:/ops:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+    networks: [internal]
+
+volumes:
+  letsencrypt:

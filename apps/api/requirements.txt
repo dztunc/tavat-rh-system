@@ -1,0 +1,12 @@
+fastapi==0.115.12
+uvicorn[standard]==0.34.2
+asyncpg==0.30.0
+pydantic-settings==2.9.1
+httpx==0.28.1
+pyjwt[crypto]==2.10.1
+python-multipart==0.0.20
+arq==0.26.3
+redis==5.2.1
+anthropic==2.23.0
+ortools==9.15.6755
+sentry-sdk[fastapi]==2.19.2

@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [develop, main]
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with: { version: 3.7.0 }
+      - name: Supabase local (migrations + seed)
+        run: supabase start
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - name: Testes (isolamento entre empresas e fluxos de RH)
+        working-directory: apps/api
+        run: |
+          pip install -r requirements-dev.txt
+          pytest -q
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: apps/web/package-lock.json }
+      - working-directory: apps/web
+        run: |
+          npm ci
+          npm run build

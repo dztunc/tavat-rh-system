@@ -1,0 +1,400 @@
+"use client";
+
+// App do profissional (Renda extra), no formato do design do marketplace: celular primeiro,
+// cabeçalho escuro, vagas em cartões, oferta em destaque, linha do tempo do trabalho e ganhos.
+// Ligado à API de hoje: a vaga é por candidatura (a empresa escolhe). O aceite imediato com
+// contagem regressiva está em docs/marketplace-regras.md e ainda não existe no servidor.
+import { useMemo, useState } from "react";
+import { api } from "@/lib/api";
+import { ProProfile, type ProProfileData } from "./marketplace";
+import { Alert, brl, errMsg, fmtDate, useApi, weekday } from "./ui";
+
+type Feed = { opportunity_id: string; company: string; title: string; description: string | null; area: string;
+  work_date: string; start_time: string; end_time: string; daily_rate: number; city: string; distance_km: number | null;
+  slots_left: number; application_status: string | null };
+type Job = { engagement_id: string; status: string; company: string; title: string; work_date: string;
+  start_time: string; end_time: string; city: string; agreed_rate: number; reviewed: boolean };
+
+type Tab = "feed" | "jobs" | "money" | "me";
+type Filter = "best" | "today" | "weekend" | "near" | "rate";
+
+const P: Record<string, string> = {
+  bolt: "M13 2 3 14h9l-1 8 10-12h-9z",
+  list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
+  wallet: "M3 7a2 2 0 0 1 2-2h14v4M3 7v11a2 2 0 0 0 2 2h16V9H5a2 2 0 0 1-2-2zM17 14h.01",
+  user: "M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10z",
+  pin: "M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
+  shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
+  check: "M20 6 9 17l-5-5",
+  back: "M15 18l-6-6 6-6",
+  star: "M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z",
+  info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16v-4M12 8h.01",
+};
+function I({ n, s = 18 }: { n: string; s?: number }) {
+  return <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={P[n]} /></svg>;
+}
+
+const hm = (t: string) => t.slice(0, 5);
+const todayIso = () => new Date().toLocaleDateString("sv-SE");
+function dayLabel(iso: string) {
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  const [y, m, d] = iso.split("-").map(Number);
+  const diff = Math.round((new Date(y, m - 1, d).getTime() - t.getTime()) / 86400000);
+  if (diff === 0) return "Hoje";
+  if (diff === 1) return "Amanhã";
+  return `${weekday(iso)} ${fmtDate(iso)}`;
+}
+function hours(a: string, b: string) {
+  const [h1, m1] = a.split(":").map(Number), [h2, m2] = b.split(":").map(Number);
+  return Math.max(0, (h2 * 60 + m2 - h1 * 60 - m1) / 60);
+}
+function weekRange(): [string, string] {
+  const d = new Date(); d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  const a = d.toLocaleDateString("sv-SE");
+  d.setDate(d.getDate() + 6);
+  return [a, d.toLocaleDateString("sv-SE")];
+}
+const isWeekend = (iso: string) => { const [y, m, d] = iso.split("-").map(Number); const w = new Date(y, m - 1, d).getDay(); return w === 0 || w === 6; };
+
+const JOB_ST: Record<string, [string, string]> = {
+  confirmed: ["Confirmado", "ok"], checked_in: ["Em trabalho", "acc"], completed: ["Concluído", "ok"],
+  no_show: ["Não compareceu", "bad"], cancelled: ["Cancelado", ""],
+};
+
+export function ProfessionalApp({ name }: { name: string }) {
+  const prof = useApi<{ profile: ProProfileData | null }>("/me/professional");
+  const jobs = useApi<Job[]>("/me/engagements");
+  const [tab, setTab] = useState<Tab>("feed");
+  const [offer, setOffer] = useState<Feed | null>(null);
+  const [job, setJob] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  if (!prof.data) return <p className="muted">{prof.error || "Carregando…"}</p>;
+  const p = prof.data.profile;
+
+  if (!p) {
+    return (
+      <div className="pa">
+        <section className="pa-hero">
+          <div className="pa-hello"><small>Olá, {name.split(" ")[0]}</small><b>Renda extra com a Tavat</b></div>
+          <p className="pa-hero-p">Monte seu perfil para receber vagas de diária perto de você. Leva 2 minutos.</p>
+        </section>
+        <div className="pa-body"><ProProfile current={null} onSaved={() => prof.reload()} /></div>
+      </div>
+    );
+  }
+
+  const active = p.status === "active";
+  const done = (jobs.data ?? []).filter((j) => j.status === "completed");
+  const [w0, w1] = weekRange();
+  const week = done.filter((j) => j.work_date >= w0 && j.work_date <= w1).reduce((s, j) => s + j.agreed_rate, 0);
+
+  async function toggle() {
+    if (!p || p.status === "blocked") return;
+    setBusy(true); setErr("");
+    try {
+      await api("/me/professional", { method: "PUT", body: JSON.stringify({
+        headline: p.headline, bio: p.bio, city: p.city, state: p.state, max_distance_km: p.max_distance_km,
+        daily_rate: p.daily_rate, hourly_rate: p.hourly_rate, area_ids: p.areas.map((a) => a.id),
+        slots: p.slots.map((s) => ({ weekday: s.weekday, start_time: hm(s.start_time), end_time: hm(s.end_time) })),
+        share_availability: p.share_availability, active: !active }) });
+      await prof.reload();
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  }
+
+  const openJob = job ? (jobs.data ?? []).find((j) => j.engagement_id === job) : undefined;
+
+  return (
+    <div className="pa">
+      {offer ? (
+        <Offer o={offer} onClose={() => setOffer(null)} onApplied={() => { setOffer(null); jobs.reload(); }} />
+      ) : openJob ? (
+        <JobDetail j={openJob} onBack={() => setJob(null)} onChange={() => jobs.reload()} />
+      ) : (
+        <>
+          {tab === "feed" && (
+            <section className="pa-hero">
+              <div className="pa-row">
+                <div className="pa-hello"><small>Olá, {name.split(" ")[0]}</small><b>Vagas perto de você</b></div>
+                <button type="button" className={`pa-avail${active ? " on" : ""}`} onClick={toggle} disabled={busy || p.status === "blocked"}
+                  aria-pressed={active} title={active ? "Pausar: você deixa de ver vagas" : "Voltar a receber vagas"}>
+                  {p.status === "blocked" ? "Bloqueado" : active ? "Disponível" : "Pausado"}<span />
+                </button>
+              </div>
+              <div className="pa-stats">
+                <div><small>Esta semana</small><b>{brl(week)}</b></div>
+                <div><small>Sua nota</small><b>{p.avg_rating == null ? "novo" : `★ ${p.avg_rating.toFixed(1).replace(".", ",")}`} · {p.jobs_done} {p.jobs_done === 1 ? "trabalho" : "trabalhos"}</b></div>
+              </div>
+            </section>
+          )}
+          <div className="pa-body">
+            <Alert>{err}</Alert>
+            {tab === "feed" && (active ? <FeedList onOpen={setOffer} /> : (
+              <div className="pa-empty"><b>Você está pausado.</b><span>Toque em "Pausado" no topo para voltar a receber vagas.</span></div>
+            ))}
+            {tab === "jobs" && <JobList jobs={jobs.data} error={jobs.error} onOpen={setJob} />}
+            {tab === "money" && <Money jobs={jobs.data ?? []} />}
+            {tab === "me" && (
+              <>
+                <div className="pa-me">
+                  <div className="pa-av">{name.split(" ").map((x) => x[0]).slice(0, 2).join("")}</div>
+                  <div><b>{name}</b><small>{p.city} · até {p.max_distance_km} km · {p.areas.map((a) => a.name).join(", ")}</small></div>
+                </div>
+                <ProProfile current={p} onSaved={() => { prof.reload(); setTab("feed"); }} />
+              </>
+            )}
+          </div>
+        </>
+      )}
+      {!offer && (
+        <nav className="pa-tabs" aria-label="Renda extra">
+          {([["feed", "Vagas", "bolt"], ["jobs", "Trabalhos", "list"], ["money", "Ganhos", "wallet"], ["me", "Perfil", "user"]] as const).map(([k, l, ic]) => (
+            <button key={k} type="button" className={tab === k && !openJob ? "on" : ""} aria-current={tab === k ? "page" : undefined}
+              onClick={() => { setJob(null); setTab(k); }}>
+              <I n={ic} s={22} />{l}
+              {k === "jobs" && (jobs.data ?? []).some((j) => j.status === "confirmed") && <i className="pa-dot" />}
+            </button>
+          ))}
+        </nav>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- vagas
+function FeedList({ onOpen }: { onOpen: (o: Feed) => void }) {
+  const feed = useApi<Feed[]>("/me/opportunities");
+  const [f, setF] = useState<Filter>("best");
+  const list = useMemo(() => {
+    const all = (feed.data ?? []).slice();
+    const today = todayIso();
+    const score = (o: Feed) => o.daily_rate / Math.max(1, hours(o.start_time, o.end_time)) * 10 - (o.distance_km ?? 10) * 2
+      + (o.work_date === today ? 15 : 0) - Math.max(0, (Date.parse(o.work_date) - Date.now()) / 86400000);
+    switch (f) {
+      case "today": return all.filter((o) => o.work_date === today);
+      case "weekend": return all.filter((o) => isWeekend(o.work_date));
+      case "near": return all.sort((a, b) => (a.distance_km ?? 999) - (b.distance_km ?? 999));
+      case "rate": return all.sort((a, b) => b.daily_rate - a.daily_rate);
+      default: return all.sort((a, b) => score(b) - score(a));
+    }
+  }, [feed.data, f]);
+
+  return (
+    <>
+      <div className="pa-chips" role="group" aria-label="Ordenar e filtrar vagas">
+        {([["best", "Melhores"], ["today", "Hoje"], ["weekend", "Fim de semana"], ["near", "Mais perto"], ["rate", "Maior valor"]] as const).map(([k, l]) => (
+          <button key={k} type="button" className={f === k ? "on" : ""} aria-pressed={f === k} onClick={() => setF(k)}>{l}</button>
+        ))}
+      </div>
+      {!feed.data && <p className="muted">{feed.error || "Buscando vagas…"}</p>}
+      {feed.data && !list.length && (
+        <div className="pa-empty"><b>{feed.data.length ? "Nada com esse filtro." : "Nenhuma vaga compatível agora."}</b>
+          <span>{feed.data.length ? "Tente outro filtro." : "Confira suas áreas, seus dias livres e a distância em Perfil."}</span></div>
+      )}
+      <div className="pa-list">
+        {list.map((o) => {
+          const mine = o.application_status;
+          return (
+            <article key={o.opportunity_id} className={`pa-card${o.work_date === todayIso() ? " today" : ""}`}>
+              <div className="pa-card-top">
+                {o.work_date === todayIso() ? <span className="pa-badge today">HOJE</span> : <span className="pa-badge">{o.area.toUpperCase()}</span>}
+                {o.slots_left <= 2 && o.slots_left > 0 && <span className="pa-badge warn">{o.slots_left === 1 ? "ÚLTIMA VAGA" : "2 VAGAS"}</span>}
+                <span className="pa-sp" />
+                {o.distance_km != null && <span className="pa-dist"><I n="pin" s={13} />{o.distance_km.toLocaleString("pt-BR")} km</span>}
+              </div>
+              <div className="pa-card-mid">
+                <div><h3>{o.title}</h3><small>{o.company} · {o.city}</small></div>
+                <div className="pa-rate"><b>{brl(o.daily_rate).replace(",00", "")}</b><small>por dia</small></div>
+              </div>
+              <div className="pa-when"><I n="clock" s={14} />{dayLabel(o.work_date)} · {hm(o.start_time)}–{hm(o.end_time)}</div>
+              {mine
+                ? <div className={`pa-state ${mine}`}>{mine === "applied" ? "Candidatura enviada · a empresa está escolhendo" : mine === "accepted" ? "Você foi escolhido(a)! Veja em Trabalhos" : mine === "rejected" ? "A empresa escolheu outra pessoa" : "Candidatura retirada"}</div>
+                : <button type="button" className="pa-cta" onClick={() => onOpen(o)}>Ver vaga</button>}
+            </article>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+function Offer({ o, onClose, onApplied }: { o: Feed; onClose: () => void; onApplied: () => void }) {
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [ok, setOk] = useState(false);
+  const h = hours(o.start_time, o.end_time);
+  async function apply() {
+    setBusy(true); setErr("");
+    try {
+      await api(`/opportunities/${o.opportunity_id}/apply`, { method: "POST", body: JSON.stringify({ message: msg.trim() || null }) });
+      setOk(true);
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  }
+  return (
+    <div className="pa-offer" role="dialog" aria-modal="true" aria-label={`Vaga: ${o.title}`}>
+      <button type="button" className="pa-offer-x" onClick={onClose} aria-label="Voltar para as vagas"><I n="back" s={22} /></button>
+      <div className="pa-offer-top">
+        <div className="pa-ring"><div><b>{o.slots_left}</b><small>{o.slots_left === 1 ? "vaga" : "vagas"}</small></div></div>
+        <span>{o.area} · {dayLabel(o.work_date)}</span>
+      </div>
+      <section className="pa-sheet">
+        <div className="pa-sheet-h">
+          <div><small>Diária</small><b>{brl(o.daily_rate)}</b></div>
+          {o.slots_left <= 2 && <span className="tag warn">{o.slots_left === 1 ? "Última vaga" : "Restam 2"}</span>}
+        </div>
+        <h2>{o.title}</h2>
+        <div className="pa-line"><span><I n="shield" s={17} /></span><div><b>{o.company}</b><small>Empresa com assinatura ativa na Tavat</small></div></div>
+        <div className="pa-line"><span><I n="clock" s={17} /></span><div><b>{dayLabel(o.work_date)} · {hm(o.start_time)}–{hm(o.end_time)}</b><small>{h.toLocaleString("pt-BR")} h no local{h > 6 ? ", com intervalo" : ""}</small></div></div>
+        <div className="pa-line"><span><I n="pin" s={17} /></span><div><b>{o.distance_km != null ? `${o.distance_km.toLocaleString("pt-BR")} km de você` : o.city}</b><small>{o.city} · o endereço completo aparece quando a empresa escolher você</small></div></div>
+        {o.description && <p className="pa-desc">{o.description}</p>}
+        {ok ? (
+          <div className="pa-ok"><I n="check" /><div><b>Candidatura enviada!</b><span>A empresa escolhe entre os candidatos. Se for você, a vaga aparece em Trabalhos.</span></div></div>
+        ) : (
+          <>
+            <label className="pa-msg"><span>Mensagem para a empresa (opcional)</span>
+              <textarea rows={2} maxLength={500} value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Ex.: Já trabalhei 2 anos em loja de shopping." /></label>
+            {err && <Alert>{err}</Alert>}
+            <button type="button" className="pa-go" onClick={apply} disabled={busy}>{busy ? "Enviando…" : "Quero essa vaga"}</button>
+            <p className="pa-note"><I n="info" s={14} />Hoje a empresa escolhe entre os candidatos. O aceite na hora (quem aceitar primeiro leva) está chegando.</p>
+          </>
+        )}
+        <button type="button" className="pa-later" onClick={ok ? onApplied : onClose}>{ok ? "Voltar para as vagas" : "Agora não"}</button>
+      </section>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- trabalhos
+function JobList({ jobs, error, onOpen }: { jobs: Job[] | null; error: string; onOpen: (id: string) => void }) {
+  if (!jobs) return <p className="muted">{error || "Carregando…"}</p>;
+  if (!jobs.length) return <div className="pa-empty"><b>Nenhum trabalho ainda.</b><span>Quando uma empresa escolher você, o trabalho aparece aqui.</span></div>;
+  const today = todayIso();
+  const next = jobs.filter((j) => ["confirmed", "checked_in"].includes(j.status)).sort((a, b) => a.work_date.localeCompare(b.work_date));
+  const past = jobs.filter((j) => !["confirmed", "checked_in"].includes(j.status));
+  const row = (j: Job) => (
+    <button key={j.engagement_id} type="button" className="pa-job" onClick={() => onOpen(j.engagement_id)}>
+      <div className="pa-job-d"><b>{fmtDate(j.work_date, { day: "2-digit" })}</b><small>{weekday(j.work_date)}</small></div>
+      <div className="pa-job-b"><b>{j.title}</b><small>{j.company} · {hm(j.start_time)}–{hm(j.end_time)}</small></div>
+      <div className="pa-job-r"><b>{brl(j.agreed_rate).replace(",00", "")}</b>
+        <span className={`tag ${JOB_ST[j.status]?.[1] ?? ""}`}>{j.work_date === today && j.status === "confirmed" ? "Hoje" : JOB_ST[j.status]?.[0] ?? j.status}</span>
+        {j.status === "completed" && !j.reviewed && <span className="tag warn">Avaliar</span>}
+      </div>
+    </button>
+  );
+  return (
+    <>
+      {next.length > 0 && <><h3 className="pa-h">Próximos</h3><div className="pa-jobs">{next.map(row)}</div></>}
+      {past.length > 0 && <><h3 className="pa-h">Anteriores</h3><div className="pa-jobs">{past.map(row)}</div></>}
+    </>
+  );
+}
+
+function JobDetail({ j, onBack, onChange }: { j: Job; onBack: () => void; onChange: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [rating, setRating] = useState(0);
+  const [out, setOut] = useState(false);
+  const today = todayIso();
+  async function act(action: string, r?: number) {
+    setBusy(true); setErr("");
+    try {
+      await api(`/me/engagements/${j.engagement_id}`, { method: "POST", body: JSON.stringify({ action, rating: r }) });
+      if (action === "check_out") setOut(true);
+      onChange();
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  }
+  const st = j.status;
+  const steps: [boolean, boolean, string, string][] = [
+    [true, false, "Vaga confirmada", "A empresa escolheu você"],
+    [["checked_in", "completed"].includes(st), st === "confirmed", "Chegada", "Toque em Cheguei quando estiver no local"],
+    [out || st === "completed", st === "checked_in" && !out, "Saída", "Registra o horário em que você saiu"],
+    [st === "completed", st === "checked_in" && out, "Concluído pela empresa", "A empresa confirma o trabalho"],
+    [j.reviewed, st === "completed" && !j.reviewed, "Avaliação", "Você avalia a empresa, e ela avalia você"],
+  ];
+  return (
+    <>
+      <header className="pa-sub">
+        <button type="button" onClick={onBack} aria-label="Voltar para os trabalhos"><I n="back" s={22} /></button>
+        <b>{st === "completed" ? "Trabalho concluído" : st === "checked_in" ? "Em trabalho" : st === "confirmed" ? "Trabalho confirmado" : JOB_ST[st]?.[0]}</b>
+        <span className={`tag ${JOB_ST[st]?.[1] ?? ""}`}>{JOB_ST[st]?.[0] ?? st}</span>
+      </header>
+      <div className="pa-body">
+        {st === "confirmed" && <div className="pa-banner"><I n="check" /><span>A vaga é sua! Combine os detalhes com a empresa e chegue com 15 min de antecedência.</span></div>}
+        <section className="pa-box">
+          <div className="pa-card-mid"><div><h3>{j.title}</h3><small>{j.company} · {j.city}</small></div><div className="pa-rate"><b>{brl(j.agreed_rate).replace(",00", "")}</b><small>combinado</small></div></div>
+          <div className="pa-when"><I n="clock" s={14} />{dayLabel(j.work_date)} · {hm(j.start_time)}–{hm(j.end_time)}</div>
+        </section>
+        <section className="pa-box">
+          <h3 className="pa-h0">Seu dia</h3>
+          <ol className="pa-steps">
+            {steps.map(([d, cur, t, s]) => (
+              <li key={t} className={d ? "done" : cur ? "cur" : ""}><span>{d && <I n="check" s={14} />}</span><div><b>{t}</b><small>{s}</small></div></li>
+            ))}
+          </ol>
+        </section>
+        <Alert>{err}</Alert>
+        {st === "confirmed" && (
+          <>
+            <button type="button" className="pa-go" disabled={busy || j.work_date > today} onClick={() => act("check_in")}>
+              {j.work_date > today ? `Cheguei (libera em ${dayLabel(j.work_date).toLowerCase()})` : busy ? "Registrando…" : "Cheguei"}
+            </button>
+            <p className="pa-note"><I n="info" s={14} />Faltar sem avisar fica no seu histórico. Se não puder ir, avise a empresa o quanto antes.</p>
+          </>
+        )}
+        {st === "checked_in" && !out && <button type="button" className="pa-go dark" disabled={busy} onClick={() => act("check_out")}>{busy ? "Registrando…" : "Encerrar o dia"}</button>}
+        {st === "checked_in" && out && <div className="pa-empty"><b>Saída registrada.</b><span>Agora é com a empresa: ela confirma o trabalho e libera a avaliação.</span></div>}
+        {st === "completed" && !j.reviewed && (
+          <section className="pa-box">
+            <h3 className="pa-h0">Como foi trabalhar em {j.company}?</h3>
+            <div className="pa-stars" role="radiogroup" aria-label="Nota de 1 a 5">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button key={n} type="button" role="radio" aria-checked={rating === n} aria-label={`${n} estrela${n > 1 ? "s" : ""}`}
+                  className={n <= rating ? "on" : ""} onClick={() => setRating(n)}><I n="star" s={30} /></button>
+              ))}
+            </div>
+            <button type="button" className="pa-go" disabled={!rating || busy} onClick={() => act("review", rating)}>Enviar avaliação</button>
+          </section>
+        )}
+        {st === "completed" && j.reviewed && <div className="pa-empty"><b>Obrigado por avaliar.</b><span>O valor deste trabalho entra nos seus ganhos.</span></div>}
+      </div>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- ganhos
+function Money({ jobs }: { jobs: Job[] }) {
+  const done = jobs.filter((j) => j.status === "completed");
+  const next = jobs.filter((j) => ["confirmed", "checked_in"].includes(j.status));
+  const month = new Date().toLocaleDateString("sv-SE").slice(0, 7);
+  const sum = (l: Job[]) => l.reduce((s, j) => s + j.agreed_rate, 0);
+  const byMonth = new Map<string, Job[]>();
+  for (const j of done) byMonth.set(j.work_date.slice(0, 7), [...(byMonth.get(j.work_date.slice(0, 7)) ?? []), j]);
+  return (
+    <>
+      <div className="pa-money">
+        <div className="big"><small>Ganhos neste mês</small><b>{brl(sum(done.filter((j) => j.work_date.startsWith(month))))}</b>
+          <span>{done.filter((j) => j.work_date.startsWith(month)).length} trabalho(s) concluído(s)</span></div>
+        <div><small>A receber (agendados)</small><b>{brl(sum(next))}</b></div>
+        <div><small>Total na Tavat</small><b>{brl(sum(done))}</b></div>
+      </div>
+      <div className="pa-banner info"><I n="info" /><span>O pagamento ainda é feito pela empresa, direto para você. Pix pela Tavat, extrato e informe de rendimentos estão chegando.</span></div>
+      {[...byMonth.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([m, l]) => (
+        <section key={m}>
+          <h3 className="pa-h">{new Date(`${m}-15`).toLocaleDateString("pt-BR", { month: "long", year: "numeric" })} · {brl(sum(l))}</h3>
+          <div className="pa-jobs">{l.map((j) => (
+            <div key={j.engagement_id} className="pa-job static">
+              <div className="pa-job-d"><b>{fmtDate(j.work_date, { day: "2-digit" })}</b><small>{weekday(j.work_date)}</small></div>
+              <div className="pa-job-b"><b>{j.title}</b><small>{j.company}</small></div>
+              <div className="pa-job-r"><b>{brl(j.agreed_rate)}</b></div>
+            </div>
+          ))}</div>
+        </section>
+      ))}
+      {!done.length && <div className="pa-empty"><b>Sem ganhos ainda.</b><span>Os trabalhos concluídos aparecem aqui, por mês.</span></div>}
+    </>
+  );
+}

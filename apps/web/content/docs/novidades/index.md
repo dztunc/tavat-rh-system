@@ -1,0 +1,55 @@
+---
+title: Novidades
+description: O que mudou na Tavat, do mais recente para o mais antigo.
+order: 0
+audience: Todos
+updated: 2026-12-20
+owner: time de Produto
+---
+
+## 20/12 · Conta · Esqueci a senha, verificação em duas etapas e termos
+
+"Esqueci a senha" manda um código por WhatsApp ou e-mail. Verificação em duas etapas com aplicativo autenticador,
+obrigatória para a equipe Tavat. Termos e privacidade com versão e aceite registrado. Veja [Acessos](/docs/comecar/acessos).
+
+## 20/12 · Empresas · Usuários, papéis e assinatura
+
+O admin da empresa convida usuários com papel (RH, gerente por equipe ou unidade, TI, financeiro, compras, leitura),
+edita e desliga colaboradores e contrata o plano pelo app, com boleto, Pix ou cartão e nota fiscal automática.
+
+## 20/12 · Backoffice · Papéis da equipe Tavat e funil comercial
+
+Owner, TI, gerente de conta, vendedor, experiência do cliente, verificação, financeiro e leitura, cada um com o que
+pode fazer. Empresas com responsável, etapa do funil e origem; faturas de todas as empresas; versões dos termos.
+
+## 19/12 · Documentação · Central de documentação com IA
+
+Esta documentação: guias por público, busca com **Ctrl K**, exemplos ao vivo, versão `.md` de cada página e uma IA
+que responde com base nela e registra pedidos do que ainda não existe. Veja [IA da documentação](/docs/ia/ia-documentacao).
+
+## 19/12 · API · Referência da API no Scalar
+
+A referência completa agora está no [Scalar](/api/reference), com exemplos de chamada e descrições em português.
+O Swagger continua em `/api/docs`.
+
+## 19/12 · Marketplace · Regras de aceite, ondas e destaque em desenho
+
+Proposta das quatro formas de preencher vagas e do destaque patrocinado. Veja
+[O que vem por aí](/docs/marketplace/proximas-regras).
+
+## 18/12 · Backoffice · Prorrogar demonstrações em um clique
+
+A equipe Tavat prorroga demonstrações e POCs direto do backoffice, inclusive por sugestão do assistente.
+
+## 18/12 · Planos · Demonstração de 48 horas e POC de 30 dias
+
+Novos planos de teste com limite de pessoas e aviso no topo do painel. Veja [Demonstração e POC](/docs/planos/demonstracao).
+
+## 17/12 · Escalas · Planejamento 5x2
+
+Três cenários por equipe, validação CLT em 8 itens e aplicação com remanejamento interno ou vagas.
+Veja [Planejamento 5x2](/docs/rh/planejamento-5x2).
+
+## 16/12 · IA · Assistente de escalas
+
+Peça rascunhos alternativos e entenda lacunas e conflitos conversando. Veja [Assistente de escalas](/docs/ia/assistente-escalas).

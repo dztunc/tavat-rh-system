@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tavat · nova home 5x2</title>
+<meta name="description" content="Landing page da Tavat para a escala 5x2: um lado para empresas organizarem a escala e cobrirem as folgas, outro para profissionais ganharem renda extra nos dias livres. Tem uma grade animada da semana, calculadoras de diárias descobertas e de ganho nos sábados, e chamadas para cadastro. Parecida com a home de um marketplace de trabalho sob demanda.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#fff;--bg2:#F4F7FA;--ink:#0E1116;--mut:#5F6B7A;--line:#E3E8EF;--acc:#03A0FF;--accd:#0078C2;--soft:#E6F5FF;--night:#0B1018;--ok:#0E7C5A;--bad:#B42318}
+:root,:root[data-theme=light],:root[data-theme=dark]{color-scheme:light!important}
+html,body{background:#fff!important}
+*{box-sizing:border-box;min-width:0;margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
+h1,h2,h3{font-family:'Plus Jakarta Sans',Inter,sans-serif;letter-spacing:-.03em;line-height:1.05}
+.w{max-width:1240px;margin:0 auto;padding:0 20px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 22px;border-radius:12px;border:0;background:var(--acc);color:#fff;font:600 16px Inter,sans-serif;text-decoration:none;cursor:pointer}
+.btn:hover{filter:brightness(.94)}.btn:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.btn.ghost{background:transparent;color:inherit;box-shadow:inset 0 0 0 1.5px currentColor}
+html{scroll-behavior:smooth;scroll-padding-top:72px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+
+.s1{min-height:100svh;display:flex;flex-direction:column}
+.s1 .top{flex:1;display:flex;flex-direction:column}
+.s1 .top>.w{flex:1;display:flex;flex-direction:column;width:100%}
+.s1 .hero{flex:1;padding:clamp(8px,2.5vh,36px) 0 clamp(16px,4vh,56px)}
+.s1 .hero h1{font-size:clamp(30px,min(5.4vw,6.6vh),60px);margin:clamp(10px,1.8vh,18px) 0 clamp(10px,1.6vh,16px)}
+.s1 .hero .lead{font-size:clamp(15px,2vh,18px)}
+.s1 .aud{margin-top:clamp(12px,2.2vh,22px)}
+.s1 .cta{margin-top:clamp(14px,2.6vh,26px)}
+.s1 .c{height:clamp(16px,2.6vh,26px)}.s1 .cv{height:clamp(18px,2.4vh,24px);line-height:clamp(18px,2.4vh,24px)}
+.s1 .vis{padding:clamp(14px,2vh,20px)}
+.s1 .ph{margin-bottom:clamp(8px,1.6vh,16px)}.s1 .ph button{min-height:clamp(36px,4.4vh,44px)}
+.s1 .ins{padding:clamp(18px,3.6vh,44px) 0}
+.s1 .ins h2{font-size:clamp(22px,min(3.4vw,4.4vh),42px)}
+.s1 .ins p{font-size:clamp(14px,1.9vh,17px)}
+.s1 .two div{padding:clamp(10px,1.6vh,16px)}
+.snap{scroll-snap-align:start;scroll-snap-stop:always}
+.sec.snap,.last{min-height:100svh;display:flex;flex-direction:column;justify-content:center}
+.sec.snap>.w{width:100%}
+.last .law2{flex:1;display:flex;flex-direction:column;justify-content:center;padding:48px 0}
+.last .law2>.w{width:100%}
+@media(max-height:820px){.s1 .hd{padding:10px 0}.s1 .fine,.s1 .lg .nb,.s1 .ins p{display:none}.s1 .lg{margin-top:6px}.s1 .vcap{margin-top:8px}.s1 .ins .w{align-items:center}}
+
+.topbar{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.topbar .hd{height:64px;padding:0}
+.topbar .hd img{height:24px}
+.s1{min-height:calc(100svh - 64px)}
+.sec.snap,.last{min-height:calc(100svh - 64px)}
+.sec.snap{padding:clamp(36px,6vh,72px) 0}
+body[data-aud=emp] [data-aud=pro],body[data-aud=pro] [data-aud=emp]{display:none!important}
+.dots{position:fixed;right:18px;top:50%;transform:translateY(-50%);z-index:40;display:flex;flex-direction:column;gap:10px;background:rgba(255,255,255,.92);border:1px solid var(--line);border-radius:999px;padding:10px 7px;box-shadow:0 8px 24px -12px rgba(3,60,110,.35)}
+.dots a{display:block;width:10px;height:10px;border-radius:50%;background:#C5CED9;transition:transform .2s,background .2s}
+.dots a.on{background:var(--acc);transform:scale(1.35)}
+@media(max-width:899px){.dots{display:none}}
+@media(min-width:900px) and (max-width:1360px){.sec .w,.s1 .w{padding-right:52px}}
+.shd{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:36px;align-items:end}
+.facts{display:grid;gap:12px}
+.facts div{display:grid;grid-template-columns:76px minmax(0,1fr);gap:12px;align-items:baseline}
+.facts b{font:800 30px 'Plus Jakarta Sans',sans-serif;color:var(--accd);letter-spacing:-.03em}
+.facts span{color:var(--mut);font-size:15px}
+@media(max-width:860px){.shd{grid-template-columns:minmax(0,1fr);gap:20px}}
+.calc .in,.calc .out{padding:clamp(24px,4vh,40px)!important}
+.lawh{font-size:clamp(22px,2.4vw,30px);margin-top:clamp(28px,5vh,56px)}
+.how.law2 ul{margin-top:16px}
+.how.law2 li{background:var(--bg)}
+.last .fin{flex:1;display:flex;align-items:center;padding:clamp(40px,7vh,80px) 0}
+.last .fin>.w{width:100%}
+.fcard{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:center;max-width:1000px;margin:clamp(24px,5vh,44px) auto 0;padding:clamp(26px,4.5vh,48px);border-radius:24px;text-align:left;background:var(--acc);color:#fff}
+.fcard.dk{background:var(--night)}
+.fcard ul{list-style:none;display:grid;gap:16px;margin:0;padding:0}
+.fcard li{display:flex;gap:12px;align-items:center;font:700 clamp(17px,1.6vw,21px)/1.3 'Plus Jakarta Sans',sans-serif}
+.fcard li svg{width:28px;height:28px;flex:none;color:#fff}.fcard.dk li svg{color:#5EE6A8}
+.fgo{display:grid;gap:10px}.fgo span{font-size:14px;opacity:.85;text-align:center}
+.fgo .btn{min-height:58px;font-size:17px;justify-content:space-between;background:#fff;color:#0B1018}
+.fcard.dk .fgo .btn{background:var(--acc);color:#fff}
+.fswap{display:inline-block;margin-top:22px;color:var(--accd);font-weight:600;text-decoration:none}.fswap:hover{text-decoration:underline}
+@media(max-width:760px){.fcard{grid-template-columns:minmax(0,1fr)}}
+.doors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:1000px;margin:clamp(24px,5vh,48px) auto 0;text-align:left}
+.door{display:block;padding:clamp(24px,4vh,40px);border-radius:22px;background:var(--acc);color:#fff;text-decoration:none;transition:transform .2s}
+.door:hover{transform:translateY(-3px)}
+.door.dk{background:var(--night)}
+.door b{display:block;font:800 clamp(24px,2.6vw,32px) 'Plus Jakarta Sans',sans-serif;letter-spacing:-.03em}
+.door span{display:block;margin-top:10px;font-size:16px;opacity:.88}
+.door em{display:block;font-style:normal;font-weight:700;margin-top:22px}
+@media(max-width:700px){.doors{grid-template-columns:minmax(0,1fr)}}
+@media(min-width:900px) and (min-height:600px){html{scroll-snap-type:y mandatory;scroll-padding-top:64px}}
+@media(max-width:899px),(max-height:599px){.sec.snap,.last{min-height:0}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--bg);color:var(--ink);position:relative;overflow:hidden;border-bottom:1px solid var(--line)}
+.top::before{content:'';position:absolute;inset:0;background:radial-gradient(900px 520px at 85% 30%,rgba(3,160,255,.12),transparent 62%),linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:auto,56px 56px,56px 56px;pointer-events:none;--grid:rgba(14,17,22,.04)}
+.top>*{position:relative}
+.hd{display:flex;align-items:center;gap:12px;padding:18px 0}
+.hd img{height:26px;display:block}
+.hd nav{margin-left:auto;display:flex;gap:4px;align-items:center}
+.hd nav a{color:var(--mut);text-decoration:none;font-weight:600;font-size:15px;padding:10px 12px;border-radius:10px}
+.hd nav a:hover{color:var(--ink);background:var(--bg2)}
+.hd nav a.btn{color:#fff}
+.hd .btn{min-height:42px;padding:0 16px;font-size:15px}
+@media(max-width:760px){.hd nav a.hl{display:none}}
+.law{display:inline-flex;gap:8px;align-items:center;background:var(--soft);color:var(--accd);border:1px solid rgba(3,160,255,.3);border-radius:999px;padding:7px 14px;font-size:14px;font-weight:600}
+.law i{width:8px;height:8px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 4px rgba(3,160,255,.2)}
+.aud{display:inline-flex;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:4px;margin-top:22px}
+.aud button{border:0;background:none;color:var(--mut);font:600 15px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:10px;cursor:pointer}
+.aud button.on{background:var(--ink);color:var(--bg)}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:48px;align-items:center;padding:36px 0 64px}
+.hero h1{font-size:clamp(36px,5.4vw,60px);font-weight:800;margin:18px 0 16px}
+.hero .lead{font-size:18px;color:var(--mut);max-width:560px}
+.cta{display:flex;flex-wrap:wrap;gap:10px;margin-top:26px}
+.cta .ghost{color:var(--ink)}
+.fine{font-size:13px;color:var(--mut);margin-top:14px}
+@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr);gap:28px;padding-bottom:44px}}
+.vis{background:var(--bg);border:1px solid var(--line);border-radius:22px;padding:20px;box-shadow:0 30px 70px -40px rgba(3,60,110,.35)}
+.ph{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:16px}
+.ph button{border:1px solid var(--line);background:none;color:var(--mut);font:600 13px Inter,sans-serif;min-height:44px;border-radius:10px;cursor:pointer;padding:0 6px}
+.ph button.on{border-color:var(--acc);color:var(--ink);background:var(--soft)}
+.gr{display:grid;grid-template-columns:72px repeat(7,minmax(0,1fr));gap:5px;font-size:12px;color:var(--mut);align-items:center}
+.gr b{font-weight:600;text-align:center}
+.gr .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink);font-weight:500}
+.gr .n.tv{color:var(--accd);font-weight:700}
+.c{height:26px;border-radius:6px;transition:background .35s,transform .35s}
+.c.t{background:var(--ink)}.c.f{background:#E6EBF1}
+.c.z{background:repeating-linear-gradient(45deg,#03A0FF,#03A0FF 4px,#5CC3FF 4px,#5CC3FF 8px);transform:scale(1.02)}
+.c.e{background:transparent;border:1.5px dashed var(--line)}
+.cv{text-align:center;font-weight:700;font-size:12px;height:24px;line-height:24px;border-radius:6px}
+.cv.ok{color:var(--ok)}.cv.no{background:#B42318;color:#fff}
+.vcap{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:14px;font-size:14px;color:var(--mut)}
+.vcap strong{color:var(--ink)}
+.lg{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--mut);margin-top:10px}
+.lg span::before{content:'';display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px;background:var(--k)}
+.lg span.nb::before{display:none}
+.sats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.sat{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:14px 10px;text-align:center}
+.sat small{display:block;color:var(--mut);font-size:13px}
+.sat b{display:block;font:800 22px 'Plus Jakarta Sans',sans-serif;color:var(--ink);margin-top:4px}
+.sat.on{border-color:var(--acc);background:var(--soft)}
+.tot{display:flex;justify-content:space-between;align-items:baseline;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);color:var(--mut)}
+.tot b{font:800 34px 'Plus Jakarta Sans',sans-serif;color:var(--ink)}
+</style>
+<header class="topbar"><div class="w"><div class="hd"><img src="assets/logo-blue.png" alt="Tavat"><nav><a class="hl" href="#empresas" data-go="emp">Para empresas</a><a class="hl" href="#profissionais" data-go="pro">Para profissionais</a><a class="btn" href="/entrar">Entrar</a></nav></div></div></header>
+<nav class="dots" id="dots" aria-label="Seções"></nav>
+<div class="s1 snap" id="inicio">
+<div class="top">
+ <div class="w">
+  <div class="hero">
+   <div>
+    <span class="law"><i></i>Escala 5x2 obrigatória desde 16/12 · EC 141/2026</span><br>
+    <div class="aud" role="tablist"><button id="aEmp" class="on" role="tab">Sou empresa</button><button id="aPro" role="tab">Quero renda extra</button></div>
+    <h1 id="hT">Sua equipe agora folga 2 dias. Quem cobre a loja?</h1>
+    <p class="lead" id="hL">A Tavat monta sua escala 5x2 dentro da lei, mostra onde vai faltar gente e preenche as lacunas com profissionais avaliados perto da loja.</p>
+    <div class="cta" id="hC"></div>
+    <p class="fine" id="hF"></p>
+   </div>
+   <div class="vis" id="vis"></div>
+  </div>
+ </div>
+</div>
+
+<style>
+.ins{background:var(--acc);color:#fff;padding:44px 0}
+.ins .w{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:36px;align-items:center}
+.ins h2{font-size:clamp(28px,3.6vw,42px);font-weight:800}
+.ins p{font-size:17px;color:#E6F5FF}
+.two{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:12px;align-items:center}
+.two div{background:rgba(255,255,255,.14);border-radius:16px;padding:16px}
+.two b{display:block;font:800 20px 'Plus Jakarta Sans',sans-serif}
+.two span{font-size:14px;color:#E6F5FF}
+.two em{font-style:normal;font:800 26px 'Plus Jakarta Sans',sans-serif}
+@media(max-width:860px){.ins .w{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){.two{grid-template-columns:minmax(0,1fr)}.two em{text-align:center}}
+</style>
+<section class="ins">
+ <div class="w">
+  <div><h2>A mesma lei abriu buracos na escala e deu um dia livre a mais para quem trabalha.</h2></div>
+  <div><div class="two"><div><b>Empresas</b><span>precisam cobrir 1 diária a mais por funcionário, toda semana</span></div><em>+</em><div><b>Trabalhadores</b><span>ganharam uma folga que pode virar renda</span></div></div>
+  <p style="margin-top:14px">A Tavat junta as duas pontas, com o contrato certo para cada caso.</p></div>
+ </div>
+</section>
+</div>
+
+<style>
+.sec{padding:72px 0}
+.sec h2{font-size:clamp(30px,4vw,46px);font-weight:800;max-width:780px}
+.sec .sub{font-size:18px;color:var(--mut);margin-top:12px;max-width:680px}
+.calc{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:0;margin-top:32px;border:1px solid var(--line);border-radius:22px;overflow:hidden}
+.calc .in{padding:28px;background:var(--bg2);display:grid;gap:22px;align-content:start}
+.calc .out{padding:28px;display:grid;gap:16px;align-content:start}
+label.f{display:grid;gap:8px;font-weight:600;font-size:15px}
+label.f span.v{font:800 22px 'Plus Jakarta Sans',sans-serif;color:var(--accd)}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+input[type=range]{width:100%;accent-color:var(--acc);height:32px}
+select{font:500 16px Inter,sans-serif;min-height:48px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.big{font:800 clamp(44px,6vw,68px)/1 'Plus Jakarta Sans',sans-serif;color:var(--accd);letter-spacing:-.04em}
+.kp{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.kp div{border:1px solid var(--line);border-radius:14px;padding:14px}
+.kp b{display:block;font:800 24px 'Plus Jakarta Sans',sans-serif}
+.kp span{font-size:14px;color:var(--mut)}
+.bars{display:grid;gap:8px}
+.bar{display:grid;grid-template-columns:110px minmax(0,1fr) auto;gap:10px;align-items:center;font-size:14px}
+.bar i{display:block;height:14px;border-radius:7px;background:var(--acc);transition:width .4s}
+.bar i.d{background:var(--ink);opacity:.8}
+.note{font-size:13px;color:var(--mut)}
+@media(max-width:860px){.calc{grid-template-columns:minmax(0,1fr)}}
+.sim{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:16px;margin-top:clamp(18px,3vh,30px)}
+.sin{border:1px solid var(--line);border-radius:22px;padding:clamp(20px,3vh,28px);display:grid;gap:clamp(12px,2vh,18px);align-content:start}
+.lnk{border:0;background:none;color:var(--accd);font:600 14px Inter,sans-serif;cursor:pointer;min-height:36px}
+.tbox{display:flex;gap:14px;align-items:center;background:var(--soft);border-radius:16px;padding:14px 16px}
+.tbox b{font:800 34px 'Plus Jakarta Sans',sans-serif;color:var(--accd);letter-spacing:-.03em}.tbox span{font-size:14px;color:var(--mut)}
+.sout{background:var(--night);color:#fff;border-radius:22px;padding:clamp(22px,3.4vh,34px);display:flex;flex-direction:column;gap:12px;position:relative;overflow:hidden}
+.sout::after{content:'';position:absolute;right:-90px;top:-90px;width:260px;height:260px;border-radius:50%;border:42px solid rgba(3,160,255,.12);pointer-events:none}
+.sout>*{position:relative}
+.sout .lab{font-size:14px;font-weight:600;color:#A9B4C2}
+.sout .eco{font:800 clamp(44px,min(6vw,8vh),76px)/1 'Plus Jakarta Sans',sans-serif;letter-spacing:-.04em;color:#5CC3FF}
+#eEco{color:#5EE6A8}
+
+.sout .eco2{font-size:15px;color:#C9D3DE;padding-bottom:14px;border-bottom:1px solid #243041}
+.cmp{display:grid;gap:12px}
+.cmp .r{display:grid;gap:6px}.cmp .r div{display:flex;justify-content:space-between;font-size:14px;color:#C9D3DE}.cmp .r b{color:#fff;font-size:16px}
+.cmp i{display:block;height:10px;border-radius:5px;background:#5CC3FF;transition:width .4s}.cmp i.d{background:#8C99A8}
+.cmp .tr{background:#1A2333;border-radius:5px}
+.sout .small{font-size:13px;color:#A9B4C2;margin:0}
+.etabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#121925;border:1px solid #243041;border-radius:14px;padding:4px}
+.etabs button{border:0;background:none;color:#A9B4C2;font:600 15px Inter,sans-serif;min-height:44px;border-radius:10px;cursor:pointer}
+.etabs button.on{background:#1A2B42;color:#fff;box-shadow:inset 0 0 0 1px #2E4A6B}
+.sout [hidden]{display:none}
+#eEcoP,#eOpP{display:flex;flex-direction:column;gap:10px}
+#eEcoP[hidden],#eOpP[hidden]{display:none}
+.sout .eco2{display:flex;flex-wrap:wrap;gap:10px;align-items:center;border:0;padding:0}
+.pill{background:rgba(94,230,168,.14);color:#5EE6A8;font-weight:700;font-size:14px;padding:4px 10px;border-radius:8px}
+.pill.neg{background:#1A2333;color:#C9D3DE}
+.swap{align-self:flex-start;border:1px solid #2E4A6B;background:none;color:#7FD0FF;font:600 14px Inter,sans-serif;min-height:40px;padding:0 14px;border-radius:10px;cursor:pointer}
+.swap[hidden]{display:none}
+.ops{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.ops div{border-left:2px solid #2E4A6B;padding-left:12px}
+.ops b{display:block;font:800 26px 'Plus Jakarta Sans',sans-serif;color:#fff}.ops span{font-size:14px;color:#A9B4C2}
+.auto{display:flex;gap:14px;align-items:center;border-top:1px solid #243041;padding-top:16px;margin-top:4px}
+.auto svg{width:48px;height:48px;flex:none}.auto b{display:block;font-size:16px}.auto span{font-size:14px;color:#A9B4C2}
+.sout .go{justify-content:space-between;width:100%;margin-top:auto;background:var(--acc)}
+.cfg{border:1px solid var(--line);border-radius:18px;margin-top:14px;padding:0 20px}
+.cfg summary{cursor:pointer;font-weight:700;min-height:52px;display:flex;align-items:center}
+.cfg[open]{padding-bottom:20px}
+.how2{display:grid;gap:10px;font-size:15px;color:var(--mut);max-width:900px;margin-bottom:18px}.how2 p{margin:0}.how2 b{color:var(--ink)}
+.cfgg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.cfgg input,.cfgg select{font:16px Inter,sans-serif;min-height:46px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.cfgg input:disabled{opacity:.5}
+.tabs2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:16px}
+.tabs2 table{width:100%;border-collapse:collapse;font-size:14px}
+.tabs2 caption{text-align:left;font-weight:700;padding-bottom:6px}
+.tabs2 td{padding:6px 0;border-bottom:1px solid var(--line)}.tabs2 td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.tabs2 tr.t td{font-weight:700;border-bottom:0}
+@media(max-width:900px){.sim,.tabs2{grid-template-columns:minmax(0,1fr)}.cfgg{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media(max-width:520px){.cfgg{grid-template-columns:minmax(0,1fr)}}
+.days{display:flex;flex-wrap:wrap;gap:6px}
+.days label{position:relative}
+.days input{position:absolute;opacity:0;inset:0;cursor:pointer}
+.days span{display:inline-flex;align-items:center;justify-content:center;min-width:52px;min-height:44px;border:1px solid var(--line);border-radius:999px;font-weight:600;font-size:15px;background:var(--bg)}
+.days input:checked+span{background:var(--acc);border-color:var(--acc);color:#fff}
+.days input:focus-visible+span{outline:3px solid var(--acc);outline-offset:2px}
+.seg{display:grid;grid-template-columns:1fr 1fr;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:4px}
+.seg label{position:relative}.seg input{position:absolute;opacity:0;inset:0;cursor:pointer}
+.seg span{display:flex;align-items:center;justify-content:center;min-height:42px;border-radius:9px;font-weight:600;font-size:14px;text-align:center;padding:0 6px}
+.seg input:checked+span{background:var(--ink);color:var(--bg)}
+</style>
+<section class="sec snap" id="empresas" data-aud="emp">
+ <div class="w">
+  <h2>Quanto sua loja pode economizar?</h2>
+  <p class="sub">Simule a cobertura da escala 5x2 e veja quantos turnos a Tavat pode ajudar a organizar.</p>
+  <div class="sim">
+   <div class="sin">
+    <div class="row"><b style="font-size:18px">Sua operação</b><button class="lnk" id="eReset" type="button">Restaurar ↺</button></div>
+    <label class="f"><div class="row">Pessoas que passam da 6x1 para a 5x2 <span class="v" id="eNv"></span></div><input type="range" id="eN" min="1" max="80" value="30"></label>
+    <label class="f"><div class="row">Valor médio da hora <span class="v" id="eRv"></span></div><input type="range" id="eR" min="8" max="45" value="16"><span class="note" style="font-weight:400" id="eRmin"></span></label>
+    <label class="f"><div class="row">Turnos que a equipe já absorve por semana <span class="v" id="eAv"></span></div><input type="range" id="eA" min="0" max="30" value="0"><span class="note" style="font-weight:400">Conte os turnos que você consegue cobrir sem contratar.</span></label>
+    <div class="tbox"><b id="eT"></b><span id="eTs"></span></div>
+   </div>
+   <div class="sout">
+    <div class="etabs" role="tablist"><button type="button" role="tab" id="etE" class="on">↗ Minha economia</button><button type="button" role="tab" id="etO">▦ Minha operação</button></div>
+    <div id="eEcoP">
+     <div class="lab" id="eLab"></div>
+     <div class="eco" id="eEco"></div>
+     <div class="eco2"><span class="pill" id="ePill"></span><span id="eEco2"></span></div>
+     <p class="small" id="eTxt"></p>
+    </div>
+    <div id="eOpP" hidden>
+     <div class="lab">Turnos da equipe para organizar por ano</div>
+     <div class="eco" id="oT"></div>
+     <div class="ops"><div><b id="oF"></b><span>folgas para distribuir</span></div><div><b id="oX"></b><span>turnos extras a cobrir</span></div></div>
+     <p class="small" id="oTxt"></p>
+    </div>
+    <div class="auto"><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><rect x="4" y="8" width="34" height="32" rx="7" fill="#03A0FF"/><path d="M4 17h34" stroke="#0B1018" stroke-width="2.5"/><rect x="11" y="4" width="4" height="9" rx="2" fill="#5CC3FF"/><rect x="27" y="4" width="4" height="9" rx="2" fill="#5CC3FF"/><rect x="10" y="22" width="6" height="5" rx="1.5" fill="#0B1018" opacity=".55"/><rect x="18.5" y="22" width="6" height="5" rx="1.5" fill="#0B1018" opacity=".55"/><rect x="10" y="30" width="6" height="5" rx="1.5" fill="#0B1018" opacity=".55"/><circle cx="36" cy="36" r="9" fill="#4FD1A1" stroke="#0B1018" stroke-width="2.5"/><path d="m32 36 3 3 5-6" stroke="#0B1018" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><div><b>Sua escala no automático</b><span>A Tavat organiza os turnos e as folgas. Você aprova.</span></div></div>
+    <button class="btn go" type="button" data-ob>Quero conhecer a escala automática <span>→</span></button>
+   </div>
+  </div>
+  <details class="cfg" id="eCfg"><summary>Como chegamos a esses números?</summary>
+   <div class="how2" id="eHow"></div>
+   <div class="cfgg">
+    <label class="f">Regime tributário<select id="eReg"><option value="lp">Lucro Presumido ou Real</option><option value="sn">Simples Nacional (comércio)</option></select></label>
+    <label class="f">Encargos patronais, INSS (%)<input type="number" id="ePat" min="0" max="40" step="0.1" value="20"></label>
+    <label class="f">Salário mensal por contratação (R$)<input type="number" id="eSal" min="0" step="10" placeholder="automático"></label>
+    <label class="f">Benefícios por pessoa/mês, VT e VR (R$)<input type="number" id="eBen" min="0" step="10" value="0"></label>
+    <label class="f">Horas pagas por turno<input type="number" id="eH" min="4" max="8" step="0.5" value="7"></label>
+   </div>
+   <div class="tabs2" id="eTab"></div>
+   <p class="note" style="margin-top:10px">Estimativas para comparar cenários, não um cálculo de folha. Confirme encargos, DSR e o uso de autônomos com seu contador e seu jurídico.</p>
+  </details>
+ </div>
+</section>
+
+<style>
+.how{background:var(--bg2)}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:32px}
+.st{background:var(--bg);border:1px solid var(--line);border-radius:18px;padding:20px}
+.st b{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--acc);color:#fff;font-family:'Plus Jakarta Sans',sans-serif}
+.st h3{font-size:19px;margin:14px 0 6px}
+.st p{font-size:15px;color:var(--mut)}
+@media(max-width:960px){.steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.steps{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="sec how law2 snap" id="como" data-aud="emp">
+ <div class="w">
+  <h2>Escala 5x2 pronta em minutos</h2>
+  <div class="steps" id="steps"></div>
+  <h3 class="lawh">Feito para a lei, não contra ela</h3>
+  <ul id="laws"></ul>
+  <p class="note" style="margin-top:12px">As regras trabalhistas da plataforma estão em validação jurídica.</p>
+ </div>
+</section>
+
+<style>
+.pro{background:var(--night);color:#fff}
+.pro .sub{color:#A9B4C2}
+.pro .calc{border-color:#243041}
+.pro .calc .in{background:#121925}
+.pro select{background:#0B1018;color:#fff;border-color:#2A3647}
+.pro .days span{background:#0B1018;border-color:#2A3647}
+.pro .seg{background:#0B1018;border-color:#2A3647}
+.pro .seg input:checked+span{background:#fff;color:#0B1018}
+.pro .note{color:#8C99A8}
+.pro label.f span.v,.pro .big{color:#5CC3FF}
+.pro .kp div{border-color:#243041}.pro .kp span{color:#A9B4C2}
+.psim{display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr);border:1px solid #243041;border-radius:22px;overflow:hidden;margin-top:clamp(18px,3vh,30px)}
+.pin{background:#121925;padding:clamp(20px,3vh,30px);display:grid;gap:clamp(12px,2vh,18px);align-content:start}
+.pin .lnk.pl{color:#7FD0FF}
+.sel{display:flex;align-items:center;gap:8px;border:1px solid #2A3647;border-radius:12px;padding:0 12px;background:#0B1018;color:#7FD0FF;font-weight:400}
+.sel svg{width:20px;flex:none}.sel select{border:0;background:none;color:#fff;flex:1;padding:0}
+.pin .days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.pin .days button{min-height:44px;border-radius:999px;border:1px solid #2A3647;background:#0B1018;color:#E1EDFA;font:600 14px Inter,sans-serif;cursor:pointer}
+.pin .days button[aria-pressed=true]{background:#5CC3FF;color:#04192d;border-color:#5CC3FF}
+.dref{border-top:1px solid #243041;padding-top:14px;display:grid;gap:4px}.dref b{font:800 24px 'Plus Jakarta Sans',sans-serif;color:#fff}.dref .row span{font-weight:600}
+.pout{background:radial-gradient(ellipse at 110% -20%,#124574,transparent 62%),#0B1727;padding:clamp(22px,3.4vh,34px);display:flex;flex-direction:column;gap:8px;border-left:1px solid #243041}
+.pjob{font:700 clamp(20px,2vw,26px) 'Plus Jakarta Sans',sans-serif;color:#fff}
+.ptot{font:800 clamp(48px,min(6vw,8vh),80px)/1.05 'Plus Jakarta Sans',sans-serif;letter-spacing:-.04em;color:#5EE6A8;margin-top:6px}
+.pcap{font-size:16px;color:#D5E5F5}
+.pout .ops{border-top:1px solid #243041;padding-top:14px;margin-top:8px}
+.ptip{background:#102C43;color:#C8EAFF;border-radius:12px;padding:12px 14px;font-size:14px}.ptip b{color:#5EE6A8}.ptip span{display:block;color:#A5C1DC;font-size:12px;margin-bottom:2px}
+.pout .go{margin-top:auto;justify-content:space-between;width:100%}
+.pdet{border:1px solid #243041;border-radius:18px;margin-top:14px;padding:0 20px;color:#A9B4C2;font-size:14px}
+.pdet summary{cursor:pointer;font-weight:700;color:#C9D3DE;min-height:50px;display:flex;align-items:center}
+.pdet[open]{padding-bottom:16px}.pdet p{margin:10px 0}
+.pdet .src{display:flex;justify-content:space-between;gap:14px;padding:8px 0;border-top:1px solid #243041}.pdet .src a{color:#7FD0FF;overflow-wrap:anywhere}.pdet .src b{white-space:nowrap;color:#fff}
+@media(max-width:900px){.psim{grid-template-columns:minmax(0,1fr)}.pout{border-left:0;border-top:1px solid #243041}.pin .days button{font-size:12px}}
+.perks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-top:40px}
+.perks h3{font-size:19px;margin-bottom:6px}.perks p{color:#A9B4C2;font-size:15px}
+@media(max-width:860px){.perks{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="sec pro snap" id="profissionais" data-aud="pro">
+ <div class="w">
+  <h2>Sua experiência pode virar renda extra</h2>
+  <p class="sub">Escolha sua região, sua área e os dias livres para descobrir quanto pode ganhar por mês.</p>
+  <div class="psim">
+   <div class="pin">
+    <div class="row"><b style="font-size:18px">Sua disponibilidade</b><button class="lnk pl" id="pReset" type="button">Restaurar ↺</button></div>
+    <label class="f">Onde você quer trabalhar?<span class="sel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1116 0Z"/><circle cx="12" cy="10" r="3"/></svg><select id="pReg"></select></span></label>
+    <label class="f">Qual é a sua área de atuação?<span class="sel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="3"/><path d="M8 7V3h8v4M2 12q10 5 20 0M12 13v4"/></svg><select id="pArea"></select></span></label>
+    <div class="f" style="display:grid;gap:8px;font-weight:600">Quais dias você tem livres?<div class="days" id="pDays"></div><span class="note">Cada dia marcado conta quatro vezes no mês.</span></div>
+    <div class="dref"><div class="row"><span>Diária de referência</span><b id="pDaily"></b></div><span class="note" id="pLocal"></span></div>
+   </div>
+   <div class="pout">
+    <div class="pjob" id="pJob"></div><div class="note">Simulação de renda bruta mensal</div>
+    <div class="ptot" id="pT"></div>
+    <div class="pcap" id="pCap"></div><div class="note" id="pPlace"></div>
+    <div class="ops"><div><b id="pC"></b><span>diárias no mês</span></div><div><b id="pY"></b><span>em 12 meses</span></div></div>
+    <div class="ptip" id="pTip"></div>
+    <button class="btn go" type="button" data-ob="pro" id="pCta">Quero encontrar vagas <span>→</span></button>
+   </div>
+  </div>
+  <details class="pdet"><summary>Ver referências da área e entender o cálculo</summary><p id="pMethod"></p><div id="pSrc"></div><p>Os anúncios são externos e podem ter encerrado. A duração, a experiência exigida e a frequência das vagas variam. A projeção considera quatro semanas de trabalho por mês e repete o mesmo cenário por 12 meses. Valores antes de descontos e despesas; os exemplos não garantem vagas nessas datas.</p></details>
+  <div class="perks" id="perks"></div>
+ </div>
+</section>
+
+<style>
+.law2 ul{list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:28px}
+.law2 li{border:1px solid var(--line);border-radius:16px;padding:18px;font-size:15px;color:var(--mut)}
+.law2 li strong{display:block;color:var(--ink);font-size:16px;margin-bottom:4px}
+@media(max-width:860px){.law2 ul{grid-template-columns:minmax(0,1fr)}}
+.fin{text-align:center;padding:72px 0;background:var(--soft)}
+.fin h2{font-size:clamp(30px,4vw,46px);font-weight:800}
+.fin .cta{justify-content:center}
+.fin .ghost{color:var(--ink)}
+footer{padding:26px 0;font-size:13px;color:var(--mut);border-top:1px solid var(--line)}
+footer .w{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center}
+footer img{height:20px}
+</style>
+<div class="snap last" id="final">
+<section class="fin">
+ <div class="w" data-aud="emp">
+  <h2>A 5x2 já começou. Sua escala também pode.</h2>
+  <p class="sub" style="margin:12px auto 0">Em poucos minutos sua loja sai com a escala organizada e as lacunas cobertas.</p>
+  <div class="fcard">
+   <ul><li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor" opacity=".18"/><path d="m7 12.5 3.2 3L17 9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Escala 5x2 montada e checada contra a CLT</span></li><li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor" opacity=".18"/><path d="m7 12.5 3.2 3L17 9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Lacunas viram vagas para profissionais perto da loja</span></li><li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor" opacity=".18"/><path d="m7 12.5 3.2 3L17 9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Você aprova, a Tavat cuida do resto</span></li></ul>
+   <div class="fgo"><button class="btn" type="button" data-ob>Quero conhecer a escala automática <span>→</span></button><span>Cadastro por conversa, sem formulário longo.</span></div>
+  </div>
+  <a class="fswap" href="#profissionais" data-go="pro">É profissional? Veja quanto pode ganhar →</a>
+ </div>
+ <div class="w" data-aud="pro">
+  <h2>A 5x2 já começou. Sua renda extra também pode.</h2>
+  <p class="sub" style="margin:12px auto 0">Cadastro em 2 minutos, pelo celular.</p>
+  <div class="fcard dk">
+   <ul><li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor" opacity=".18"/><path d="m7 12.5 3.2 3L17 9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Vagas perto de casa nos seus dias livres</span></li><li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor" opacity=".18"/><path d="m7 12.5 3.2 3L17 9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Diária combinada antes de aceitar, pagamento no Pix</span></li><li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor" opacity=".18"/><path d="m7 12.5 3.2 3L17 9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Recusar não gera punição</span></li></ul>
+   <div class="fgo"><button class="btn" type="button" data-ob="pro">Quero encontrar vagas <span>→</span></button><span>Você escolhe os dias e as vagas.</span></div>
+  </div>
+  <a class="fswap" href="#empresas" data-go="emp">É empresa? Simule sua economia →</a>
+ </div>
+</section>
+
+<style>
+.ob{position:fixed;inset:0;z-index:100;background:#fff;display:flex;flex-direction:column}
+.ob[hidden]{display:none}
+.obh{border-bottom:1px solid var(--line)}
+.obh .w{display:flex;align-items:center;gap:14px;height:64px}
+.obh img{height:22px}
+.obh .t{font-weight:700;font-size:15px}
+.obh .sp{flex:1}
+.obh .x{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:#fff;font-size:20px;cursor:pointer;color:var(--ink)}
+.obh .sw{min-height:40px;padding:0 14px;font-size:14px}
+.prog{height:4px;background:var(--bg2)}.prog i{display:block;height:100%;background:var(--acc);transition:width .4s}
+.obb{flex:1;overflow-y:auto;background:var(--bg2)}
+.alt{position:sticky;top:0;z-index:2;max-width:720px;margin:16px auto 0;width:calc(100% - 40px);display:flex;align-items:center;gap:14px;background:var(--soft);border:1.5px solid var(--acc);border-radius:16px;padding:12px 14px 12px 18px;box-shadow:0 10px 24px -16px rgba(3,60,110,.45)}
+.alt>div{flex:1}.alt b{display:block;font-size:15px}.alt span{display:block;font-size:13px;color:var(--mut)}
+.alt .btn{min-height:44px;flex:none}
+.alt[hidden],.obh .sw[hidden]{display:none}
+@media(max-width:600px){.alt{flex-wrap:wrap}.alt .btn{width:100%}}
+.col{max-width:720px;margin:0 auto;padding:28px 20px 20px}
+.msg{max-width:82%;padding:12px 16px;border-radius:18px;margin-top:8px;font-size:16px;line-height:1.5;white-space:pre-wrap;animation:pop .25s ease-out}
+.msg.bot{background:#fff;border:1px solid var(--line);border-bottom-left-radius:6px}
+.msg.me{background:var(--acc);color:#fff;margin-left:auto;border-bottom-right-radius:6px}
+.msg.err{background:#FDECEA;border-color:#F5C2BE;color:#8A1C12}
+.who{display:flex;align-items:center;gap:8px;margin-top:20px;font-size:13px;color:var(--mut);font-weight:600}
+.who i{width:26px;height:26px;border-radius:8px;background:var(--acc);color:#fff;display:grid;place-items:center;font-style:normal;font:800 13px 'Plus Jakarta Sans',sans-serif}
+.typing{display:inline-flex;gap:4px;padding:14px 16px;background:#fff;border:1px solid var(--line);border-radius:18px;border-bottom-left-radius:6px;margin-top:8px}
+.typing b{width:7px;height:7px;border-radius:50%;background:#A9B4C2;animation:blink 1s infinite}.typing b:nth-child(2){animation-delay:.15s}.typing b:nth-child(3){animation-delay:.3s}
+@keyframes blink{50%{opacity:.25}}@keyframes pop{from{opacity:0;transform:translateY(6px)}}
+.sum{background:#fff;border:1px solid var(--line);border-radius:18px;padding:18px;margin-top:10px}
+.sum dl{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 12px;font-size:15px}
+.sum dt{color:var(--mut)}.sum dd{font-weight:600;overflow-wrap:anywhere}
+.sum .row2{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.obi{border-top:1px solid var(--line);background:#fff}
+.obi .col{padding:14px 20px}
+.chips2{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.chips2:empty{display:none}
+.chips2 button{min-height:44px;padding:0 16px;border-radius:999px;border:1.5px solid var(--acc);background:#fff;color:var(--accd);font:600 15px Inter,sans-serif;cursor:pointer}
+.chips2 button:hover{background:var(--soft)}
+.chips2 button.on{background:var(--acc);color:#fff}
+.chips2 button.ok{background:var(--ink);border-color:var(--ink);color:#fff}
+.frm .dys{display:flex;flex-wrap:wrap;gap:6px}.frm .dys label{display:flex;gap:6px;align-items:center;font-weight:500;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:0 12px;min-height:40px}.frm .dys input{min-height:0;width:18px;height:18px}
+.send{display:flex;gap:8px}
+.send input{flex:1;font:16px Inter,sans-serif;min-height:48px;padding:0 16px;border:1px solid var(--line);border-radius:14px;background:var(--bg2);color:var(--ink)}
+.send .btn{min-height:48px}
+.hint{font-size:12px;color:var(--mut);margin-top:8px}
+.frm{display:grid;gap:14px;background:#fff;border:1px solid var(--line);border-radius:18px;padding:22px;margin-top:8px}
+.frm label{display:grid;gap:6px;font-size:13px;font-weight:600;color:var(--mut)}
+.frm input,.frm select{font:16px Inter,sans-serif;min-height:48px;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink)}
+.frm .two2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.frm .ck{display:flex;gap:10px;align-items:center;font-weight:500;color:var(--ink);font-size:14px}
+.frm .ck input{min-height:0;width:20px;height:20px}
+.ferr{color:#B42318;font-size:14px;font-weight:600}
+.done{text-align:center;padding-top:40px}
+.done .okc{width:64px;height:64px;border-radius:50%;background:#E2F3EB;color:#0E7C5A;display:grid;place-items:center;font-size:30px;font-weight:800;margin:0 auto 14px}
+.done h2{font-size:clamp(28px,4vw,40px)}
+.done ol{list-style:none;display:grid;gap:10px;text-align:left;margin:24px auto 0;max-width:520px}
+.done li{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;gap:12px;align-items:center}
+.done li b{width:28px;height:28px;border-radius:9px;background:var(--acc);color:#fff;display:grid;place-items:center;flex:none}
+@media(max-width:600px){.obh .t{display:none}.frm .two2{grid-template-columns:minmax(0,1fr)}.sum dl{grid-template-columns:minmax(0,1fr)}.msg{max-width:92%}}
+</style>
+<div class="ob" id="ob" hidden role="dialog" aria-modal="true" aria-label="Cadastro">
+ <div class="obh"><div class="w"><img src="assets/logo-blue.png" alt="Tavat"><span class="t" id="obTitle">Cadastro da empresa</span><span class="sp"></span><button class="btn ghost sw" id="obSw" hidden>Voltar para a conversa</button><button class="x" id="obX" aria-label="Fechar">×</button></div><div class="prog"><i id="obP" style="width:0"></i></div></div>
+ <div class="obb" id="obB"><div class="alt" id="obAlt"><div><b>Prefere preencher tudo de uma vez?</b><span>O formulário já vem com o que você respondeu aqui.</span></div><button class="btn" id="obAltB">Abrir formulário</button></div><div class="col" id="obLog"></div></div>
+ <div class="obi" id="obI"><div class="col"><div class="chips2" id="obC"></div><form class="send" id="obF"><input id="obT" autocomplete="off" aria-label="Sua resposta"><button class="btn" type="submit">Enviar</button></form><div class="hint">Protótipo: respostas roteiradas no navegador. Nada é enviado.</div></div></div>
+</div>
+<footer><div class="w"><img src="assets/logo-blue.png" alt="Tavat"><span>Protótipo · valores são estimativas ilustrativas · nenhum pagamento ou contrato real</span></div></footer>
+</div>
+
+<script>
+{
+const PROTO='/entrar',FIRST='/primeiro-acesso';
+const $=i=>document.getElementById(i);
+const brl=v=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0});
+const PROP=1/12+(1/12)*(4/3); // 13º + férias + ⅓ proporcionais
+const H=7; // 8h de turno, 1h de intervalo
+function custo(rate,m){const b=H*rate;if(m==='aut')return b*1.35;const p=b*PROP,base=b+p;return base+base*.08+base*.20+b*.15}
+function ganho(rate,m){return H*rate*(m==='aut'?1:1+PROP)}
+
+/* ---------- topo: duas portas ---------- */
+const HERO={
+ emp:{t:'Sua equipe agora folga 2 dias. Quem cobre a loja?',l:'A Tavat monta sua escala 5x2 dentro da lei, mostra onde vai faltar gente e preenche as lacunas com profissionais avaliados perto da loja.',c:`<a class="btn" href="#empresas">Calcular minha economia</a><button class="btn ghost" data-ob>Cadastrar empresa</button>`,f:'Lojas de shopping, concessionárias, supermercados, farmácias e óticas.'},
+ pro:{t:'Seu sábado livre pode valer R$ 1.320 por mês.',l:'Com a 5x2 você ganhou uma folga a mais. Escolha seus dias livres e receba vagas de lojas perto de casa, com o contrato claro antes de aceitar.',c:`<a class="btn" href="#profissionais">Calcular meu ganho</a><button class="btn ghost" data-ob="pro">Quero renda extra</button>`,f:'Exemplo: diária anunciada de R$ 330 em eventos, em Goiânia, 4 sábados no mês.'}
+};
+let aud='emp',phase=0,timer=null;
+function setAud(a){aud=a;document.body.dataset.aud=a;typeof buildDots==='function'&&buildDots();$('aEmp').classList.toggle('on',a==='emp');$('aPro').classList.toggle('on',a==='pro');
+ const h=HERO[a];$('hT').textContent=h.t;$('hL').textContent=h.l;$('hC').innerHTML=h.c;$('hF').textContent=h.f;
+ clearInterval(timer);if(a==='emp'){phase=0;drawGrid();startCycle()}else drawSats()}
+$('aEmp').onclick=()=>setAud('emp');$('aPro').onclick=()=>setAud('pro');
+
+/* grade da semana: 6x1 → 5x2 com buracos → coberta pela Tavat (exemplo) */
+const DAYS=['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'],NAMES=['Ana','Bruno','Carla','Diego','Elisa','Felipe'],NEED=5;
+const PH=[['Antes: 6x1','1 folga por pessoa. A loja fecha todos os dias com 5 ou mais.'],['Agora: 5x2','2 folgas por pessoa. Em 5 dias faltou gente.'],['Com a Tavat','As lacunas viram vagas e são cobertas.']];
+const off=(i,p)=>p===0?[i]:[i,(i+3)%7];
+function drawGrid(){
+ let h=`<div class="ph">${PH.map((x,i)=>`<button class="${i===phase?'on':''}" data-p="${i}">${x[0]}</button>`).join('')}</div><div class="gr"><span></span>${DAYS.map(d=>`<b>${d}</b>`).join('')}`;
+ const work=[0,0,0,0,0,0,0];
+ NAMES.forEach((n,i)=>{const o=off(i,phase);h+=`<span class="n">${n}</span>`+DAYS.map((_,d)=>{const t=!o.includes(d);if(t)work[d]++;return`<i class="c ${t?'t':'f'}"></i>`}).join('')});
+ const gap=work.map(w=>Math.max(0,NEED-w));
+ h+=`<span class="n tv">Tavat</span>`+gap.map(g=>`<i class="c ${phase===2&&g?'z':'e'}"></i>`).join('');
+ h+=`<span class="n">Equipe</span>`+work.map((w,d)=>{const tot=w+(phase===2?gap[d]:0);return`<span class="cv ${tot>=NEED?'ok':'no'}">${tot>=NEED?'✓':'−'+(NEED-tot)}</span>`}).join('');
+ const g=gap.reduce((a,b)=>a+b,0);
+ h+=`</div><div class="vcap"><span>${PH[phase][1]}</span><strong>${phase===0?'0 lacunas':phase===1?g+' diárias descobertas':g+' diárias cobertas'}</strong></div>
+ <div class="lg"><span style="--k:var(--ink)">Trabalha</span><span style="--k:#E6EBF1">Folga</span><span style="--k:#03A0FF">Profissional Tavat</span><span class="nb">Exemplo: loja que precisa de 5 pessoas por dia</span></div>`;
+ $('vis').innerHTML=h;
+ $('vis').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{clearInterval(timer);phase=+b.dataset.p;drawGrid()})}
+function startCycle(){if(matchMedia('(prefers-reduced-motion:reduce)').matches)return;timer=setInterval(()=>{phase=(phase+1)%3;drawGrid()},2800)}
+function drawSats(){const d=330,hoje=new Date(),ref=new Date(hoje.getFullYear(),hoje.getMonth()+1,1),sat=[];
+ for(let x=new Date(ref);x.getMonth()===ref.getMonth()&&sat.length<4;x.setDate(x.getDate()+1))if(x.getDay()===6)sat.push(new Date(x));
+ const mes=ref.toLocaleDateString('pt-BR',{month:'long'});
+ $('vis').innerHTML=`<div style="color:var(--ink);font-weight:600;margin-bottom:14px">Seus sábados de ${mes}</div><div class="sats">${sat.map(s=>`<div class="sat on"><small>Sáb ${s.getDate()}/${s.getMonth()+1}</small><b>${brl(d)}</b></div>`).join('')}</div>
+ <div class="tot"><span>No mês, só com os sábados</span><b>${brl(d*4)}</b></div>
+ <div class="lg"><span class="nb">Diária de referência: liderança de equipe em eventos, Goiânia. Valores brutos de exemplo.</span></div>`}
+
+/* ---------- calculadora da empresa: economia com a Tavat ----------
+   turnos/semana = pessoas que saem da 6x1 − turnos que a equipe absorve (cada pessoa perde 1 turno por semana)
+   turnos/mês = turnos/semana × 52 ÷ 12
+   Tavat avulso, por turno = horas × valor + INSS patronal sobre autônomo (20%, 0 no Simples) + taxa Tavat (15% do valor ao profissional)
+   Tavat intermitente, por turno = (horas × valor) × (1 + DSR) × (1 + 13º/férias/⅓) × (1 + FGTS 8% + encargos) + taxa Tavat
+   Contratação fixa = arredondar para cima(turnos/semana ÷ 5) pessoas × [salário × (1 + 1/12 de 13º + 1/36 de ⅓ de férias) × (1 + FGTS 8% + encargos) + benefícios]
+   (o mês de férias já está nos 12 salários; o custo extra é só o 13º e o ⅓)
+   Salário de referência = valor da hora × horas do turno × 5 dias × 5 (divisor CLT = horas semanais × 5) */
+// Salário mínimo nacional: R$ 1.621 (Decreto 12.797/2025). Atualizar em janeiro de cada ano.
+// Hora mínima com jornada de 42h semanais: salário mínimo ÷ 210 (divisor = horas semanais × 5).
+const SM=1621,HMIN=SM/210;
+const ED0={eN:30,eR:16,eA:0,eReg:'lp',ePat:20,eSal:'',eBen:0,eH:7};
+function calcEmp(){
+ const n=+$('eN').value,r=Math.max(+$('eR').value,HMIN);$('eA').max=n;if(+$('eA').value>n)$('eA').value=n;
+ const a=+$('eA').value,m='aut',sn=$('eReg').value==='sn',h=Math.min(8,Math.max(4,+$('eH').value||7));
+ $('ePat').disabled=sn;const pat=sn?0:(+$('ePat').value||0)/100,patA=sn?0:.20,ben=+$('eBen').value||0,dsr=0;
+ const tw=Math.max(0,n-a),tm=tw*52/12,ty=tw*52,base=h*r,fee=base*.15;
+ let lines;
+ if(m==='aut')lines=[['Profissional ('+String(h).replace('.',',')+'h × '+brl(r)+')',base],['INSS patronal sobre autônomo',base*patA],['Taxa Tavat (15%)',fee]];
+ else{const rem=base*(1+dsr),p=rem*PROP,tot=rem+p;lines=[['Profissional ('+String(h).replace('.',',')+'h × '+brl(r)+')',base],['DSR',base*dsr],['13º, férias e ⅓ proporcionais',p],['FGTS 8%',tot*.08],['Encargos patronais',tot*pat],['Taxa Tavat (15%)',fee]]}
+ const turno=lines.reduce((x,l)=>x+l[1],0),tav=turno*tm;
+ const salAuto=r*h*25,salMin=HMIN*h*25,salIn=+$('eSal').value,sal=Math.max(salIn||salAuto,salMin);
+ $('eRmin').textContent=`Piso legal: ${brl2(HMIN)}/h (salário mínimo de ${brl(SM)} ÷ 210 h).`;$('eSal').placeholder='automático: '+brl(salAuto);
+ const ADD=1/12+1/36,hires=Math.ceil(tw/5),cltL=[['Salário',sal],['13º salário (1/12)',sal/12],['Adicional de férias (⅓ ÷ 12)',sal/36],['FGTS 8%',sal*(1+ADD)*.08],['INSS e encargos patronais',sal*(1+ADD)*pat],['Benefícios',ben]],cltP=cltL.reduce((x,l)=>x+l[1],0),clt=cltP*hires;
+ const dif=clt-tav,eco=dif*12,pct=clt?dif/clt:0,sobra=hires*5-tw;
+ $('eNv').textContent=n;$('eRv').textContent='R$ '+r+'/h';$('eAv').textContent=a;
+ $('eT').textContent=Math.round(tm);$('eTs').textContent=`turnos a cobrir por mês, em média. São ${Math.round(tm*h).toLocaleString('pt-BR')} horas mensais.`;
+ const neg=dif<0,nb=v=>v.toLocaleString('pt-BR');
+ $('eLab').textContent=!tw?'Sua equipe absorve os turnos extras':neg?'Cobertura sob demanda, sem aumentar o quadro':'Economia potencial em 12 meses';
+ $('eEco').textContent=neg?`${Math.round(tm)} turnos/mês`:brl(Math.max(0,eco));
+ $('ePill').hidden=!tw||neg;$('ePill').classList.toggle('neg',neg);$('ePill').textContent=neg?`${Math.round(-pct*100)}% a mais`:`${Math.round(pct*100)}% a menos`;
+ $('eEco2').textContent=!tw?'A Tavat organiza as folgas e cobre férias e faltas.':neg?`${hires} contrataç${hires===1?'ão fixa':'ões fixas'} a menos para gerir`:`${brl2(dif)} por mês, em média`;
+ $('eTxt').textContent=!tw?'':neg?'Cada turno já vem com 13º, férias, FGTS e DSR do profissional. Você paga só o que usar, cobre férias, faltas e picos e ajusta a cobertura mês a mês.':`Estimativa para cobertura com ${m==='aut'?'profissionais autônomos':'profissionais intermitentes'}, em comparação com ${hires} contrataç${hires===1?'ão fixa adicional':'ões fixas adicionais'}${sobra?` (que sobrariam ${sobra} turno${sobra===1?'':'s'} por semana)`:''}. ${m==='aut'?'Depende da adequação dessa modalidade à sua loja.':'Turno a '+brl2(turno)+'.'}`;
+ $('oT').textContent=nb(n*5*52);$('oF').textContent=nb(n*2*52);$('oX').textContent=nb(ty);
+ $('oTxt').textContent=ty?`Os turnos extras representam ${nb(Math.round(ty*h))} horas de cobertura no ano, além dos turnos da equipe.`:'Sua equipe absorve os turnos extras. A Tavat organiza as folgas e cobre férias e faltas.';
+ $('eHow').innerHTML=[
+  `Simulamos 52 semanas, com cinco turnos e duas folgas semanais por pessoa. Cada pessoa que sai da 6x1 gera <b>um turno de cobertura por semana</b>. Descontamos os turnos que sua equipe já absorve. Cada turno tem ${String(h).replace('.',',')} horas pagas. A necessidade real depende dos horários da loja.`,
+  tw?`A demanda de <b>${tw} turno${tw===1?'':'s'} por semana</b> equivale, em capacidade, a ${hires} contrataç${hires===1?'ão fixa':'ões fixas'} de cinco turnos semanais por pessoa.${sobra?` A capacidade extra de ${sobra} turno${sobra===1?'':'s'} por semana pode ser aproveitada em outras atividades.`:''}`:'Neste cenário, a equipe absorve todos os turnos extras.',
+  ...(salIn&&salIn<salMin?[`<b>Salário ajustado:</b> o valor informado ficou abaixo do mínimo proporcional a ${String(h).replace('.',',')}h por turno, então usamos ${brl2(salMin)}.`]:[]),
+  `A estimativa usa o mesmo valor por hora para as duas opções. Na cobertura pela Tavat, considera remuneração, encargos estimados e a taxa da Tavat. Na equipe fixa adicional, inclui salário, 13º, adicional de ⅓ de férias, FGTS e encargos estimados${ben?', mais os benefícios informados':', sem benefícios ou substituições'}. Arredondamos os resultados só na exibição.`,
+  ...(neg?[`<b>Comparação de custo:</b> neste cenário intermitente, a Tavat custa ${brl2(tav)} por mês e a equipe fixa adicional, ${brl2(clt)}. A diferença de ${brl2(-dif)} por mês corresponde aos direitos pagos em cada turno e à flexibilidade de não ampliar o quadro.`]:[]),
+  `O cenário ${m==='aut'?'com autônomos pressupõe <b>autonomia real</b> na prestação do serviço. A economia indicada não se aplica automaticamente a contratos intermitentes ou a outras formas de contratação':'intermitente inclui DSR, 13º, férias e ⅓ proporcionais em cada turno'}. O diagnóstico comercial considera a modalidade adequada, a disponibilidade de profissionais e as condições da loja.`
+ ].map(t=>`<p>${t}</p>`).join('');
+ const tb=(cap,ls,tot)=>`<table><caption>${cap}</caption>${ls.map(([l,v])=>`<tr><td>${l}</td><td>${brl2(v)}</td></tr>`).join('')}<tr class="t"><td>Total</td><td>${brl2(tot)}</td></tr></table>`;
+ $('eTab').innerHTML=tb(`Tavat, por turno (${m==='aut'?'avulso':'intermitente'})`,lines,turno)+tb('Contratação fixa, por pessoa/mês',cltL,cltP);
+}
+const brl2=v=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+['eN','eR','eA','eReg','ePat','eSal','eBen','eH'].forEach(i=>{$(i).addEventListener('input',calcEmp);$(i).addEventListener('change',calcEmp)});
+const eTab=t=>{$('etE').classList.toggle('on',t==='e');$('etO').classList.toggle('on',t==='o');$('eEcoP').hidden=t!=='e';$('eOpP').hidden=t!=='o'};
+$('etE').onclick=()=>eTab('e');$('etO').onclick=()=>eTab('o');
+$('eReset').onclick=()=>{Object.entries(ED0).forEach(([k,v])=>$(k).value=v);calcEmp()};
+
+/* ---------- simulador do profissional (autônomo, por diária) ----------
+   renda do mês = diária de referência × 4 × dias livres marcados; 12 meses = mês × 12
+   diária de referência = valor anunciado em uma vaga real da área, na cidade escolhida (ou de outra cidade, se não houver) */
+const CITIES=[{"city":"Goiânia","state":"GO"},{"city":"Brasília","state":"DF"},{"city":"Belo Horizonte","state":"MG"},{"city":"São Paulo","state":"SP"}],AREAS=["Eventos e produção","Atendimento e recepção","Vendas e varejo","Bares e restaurantes","Cozinha e alimentação","Beleza e estética","Comunicação e audiovisual","Logística e montagem","Limpeza e conservação","Segurança e portaria","Lazer e recreação","Som, iluminação e técnica"],REFS=[{"title":"Liderança de equipe em eventos","v":330,"url":"https://elencox.com.br/vagas/210/3","area":0,"city":"Goiânia"},{"title":"Bartender em formaturas","v":323,"url":"https://www.ofreela.com.br/oportunidades/7646/","area":3,"city":"Goiânia"},{"title":"Balcão · Setor Bueno","v":130,"url":"https://socialfoody.com.br/vaga-de-emprego/vaga-para-atendente-de-balcao-freelancer-folguista-em-lanchonete-goias-goiania-setor-bueno/","area":1,"city":"Goiânia"},{"title":"Degustação · Jardim América","v":150,"url":"https://socialfoody.com.br/vaga-de-emprego/vaga-para-promotora-de-degustacao-freelancer-em-supermercado-goias-goiania-jardim-america/","area":2,"city":"Goiânia"},{"title":"Bartender em eventos","v":270,"url":"https://elencox.com.br/vagas/198/1","area":3,"city":"Brasília"},{"title":"Recepção bilíngue em feiras","v":230,"url":"https://elencox.com.br/vagas/196/0","area":1,"city":"Brasília"},{"title":"Vendas · quiosque de joias","v":110,"url":"https://www.vagasbsb.com.br/2026/09/capim-estrela-joias-naturais-contrata.html","area":2,"city":"Brasília"},{"title":"Vendas e caixa · shopping","v":120,"url":"https://emprego.com/pt-BR/jobs/vagas-freelancer-vendedora-caixa-e-pacote-com-diaria-de-r-12000-a4cb92e4-c966-4c56-9223-8a717816a50d","area":2,"city":"Brasília"},{"title":"Atendimento bilíngue em estande VIP","v":250,"url":"https://elencox.com.br/vagas/201/0","area":1,"city":"Belo Horizonte"},{"title":"Bartender em eventos","v":250,"url":"https://elencox.com.br/vagas/169/2","area":3,"city":"Belo Horizonte"},{"title":"Cafeteria · padaria gourmet","v":130,"url":"https://socialfoody.com.br/vaga-de-emprego/vaga-para-atendente-de-cafeteria-freelancer-em-padaria-gourmet-minas-gerais-belo-horizonte-funcionarios/","area":4,"city":"Belo Horizonte"},{"title":"Balcão · Lourdes","v":130,"url":"https://socialfoody.com.br/vaga-de-emprego/vaga-para-balconista-freelancer-bh-belo-horizonte-lourdes/","area":1,"city":"Belo Horizonte"},{"title":"Maquiagem publicitária","v":350,"url":"https://elencox.com.br/vagas/235/2","area":5,"city":"São Paulo"},{"title":"Assistência de produção em set","v":250,"url":"https://elencox.com.br/vagas/235/1","area":6,"city":"São Paulo"},{"title":"Cafeteria · Moema","v":120,"url":"https://socialfoody.com.br/vaga-de-emprego/vaga-para-atendente-de-cafeteria-freelancer-para-finais-de-semana-sp-sao-paulo-moema-2/","area":4,"city":"São Paulo"},{"title":"Lanchonete · Itaquera","v":130,"url":"https://socialfoody.com.br/vaga-de-emprego/vaga-para-atendente-de-lanchonete-freelancer-sp-sao-paulo-itaquera/","area":3,"city":"São Paulo"},{"title":"Técnica de som","city":"Anápolis","v":430,"url":"https://elencox.com.br/vagas/252/2","area":11},{"title":"Montagem e desmontagem","city":"Recife","v":130,"url":"https://elencox.com.br/vagas/329/1","area":7},{"title":"Controle de acesso com qualificação em vigilância","city":"Brasília","v":250,"url":"https://elencox.com.br/vagas/196/1","area":9},{"title":"Limpeza em eventos","city":"Brasília","v":160,"url":"https://elencox.com.br/vagas/196/2","area":8},{"title":"Auxílio de cozinha","city":"Ribeirão Preto","v":180,"url":"https://elencox.com.br/vagas/186/1","area":4},{"title":"Credenciamento em eventos","city":"Goiânia","v":160,"url":"https://elencox.com.br/vagas/210/1","area":1},{"title":"Serviço de garçom","city":"Goiânia","v":140,"url":"https://elencox.com.br/vagas/210/2","area":3},{"title":"Recreação","city":"Mairiporã","v":210,"url":"https://elencox.com.br/vagas/296/0","area":10},{"title":"Operação de caixa","city":"Campinas","v":180,"url":"https://elencox.com.br/vagas/206/2","area":2}];
+const DLAB=['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'],DFULL=['segundas','terças','quartas','quintas','sextas','sábados','domingos'];
+let pSel=new Set([5]);
+const refFor=(ai,city)=>{const o=REFS.filter(r=>r.area===ai);return o.find(r=>r.city===city)||o[0]};
+$('pReg').innerHTML=CITIES.map((c,i)=>`<option value="${i}">${c.city} · ${c.state}</option>`).join('');
+$('pArea').innerHTML=AREAS.map((a,i)=>`<option value="${i}">${a}</option>`).join('');
+$('pDays').innerHTML=DLAB.map((d,i)=>`<button type="button" aria-pressed="false" data-d="${i}">${d}</button>`).join('');
+$('pDays').querySelectorAll('button').forEach(b=>b.onclick=()=>{const i=+b.dataset.d;pSel.has(i)?pSel.delete(i):pSel.add(i);calcPro()});
+function calcPro(){const city=CITIES[+$('pReg').value],ai=+$('pArea').value,job=refFor(ai,city.city),local=job.city===city.city,n=pSel.size,daily=job.v,count=4*n,month=daily*count;
+ $('pDays').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(pSel.has(+b.dataset.d))));
+ $('pJob').textContent=AREAS[ai];$('pDaily').textContent=brl(daily);$('pLocal').textContent=`${job.title} · ${job.city}.`;
+ $('pPlace').textContent=local?`Exemplo em ${city.city}.`:`Sem referência em ${city.city}. Exemplo de ${job.city}.`;
+ $('pT').textContent=brl(month);$('pC').textContent=count;$('pY').textContent=brl(month*12);
+ $('pCap').textContent=!n?'Marque um dia para simular sua renda.':`${n===1?'4 '+DFULL[[...pSel][0]]:count+' diárias'} × ${brl(daily)}`;
+ $('pTip').innerHTML=!n?'Escolha pelo menos um dia para ver a projeção.':n<7?`<span>Mais um dia disponível por semana</span>Com ${count+4} diárias, a projeção sobe para <b>${brl(month+4*daily)} por mês</b>.`:'Você marcou todos os dias da semana. Considere os períodos de descanso.';
+ $('pMethod').textContent=`O cálculo usa a diária anunciada para ${job.title.toLowerCase()} em ${job.city}. Cada dia da semana marcado representa quatro diárias por mês. É um exemplo de função dentro da área, não uma média salarial.`;
+ const opts=REFS.filter(r=>r.area===ai);$('pSrc').innerHTML=[job,...opts.filter(r=>r!==job)].map(r=>`<div class="src"><a href="${r.url}" target="_blank" rel="noopener"></a><b>${brl(r.v)}</b></div>`).join('');
+ $('pSrc').querySelectorAll('a').forEach((el,i)=>el.textContent=`${[job,...opts.filter(r=>r!==job)][i].title} · ${[job,...opts.filter(r=>r!==job)][i].city} ↗`);
+ $('pCta').disabled=!n}
+$('pReg').onchange=calcPro;$('pArea').onchange=calcPro;
+$('pReset').onclick=()=>{$('pReg').value='0';$('pArea').value='0';pSel=new Set([5]);calcPro()};
+
+/* ---------- conteúdo fixo em listas ---------- */
+$('steps').innerHTML=[['Cadastre as equipes','Horário e quantas pessoas cada função precisa por dia.'],['Importe o time','Planilha ou API. A escala 5x2 sai pronta para revisar.'],['Aprove até o dia 25','Folgas, domingos e feriados checados contra a CLT.'],['Publique as lacunas','Viram vagas avulsas ou recorrentes, com contrato e recibo.']].map(([t,d],i)=>`<div class="st"><b>${i+1}</b><h3>${t}</h3><p>${d}</p></div>`).join('');
+$('perks').innerHTML=[['Diária combinada antes de aceitar','Você vê o valor, o local e o horário antes de topar, e recebe no Pix.'],['Todo sábado garantido','Pegue um dia só ou uma recorrência de meses. Não pode ir? Libera a data sem perder as outras.'],['Perto de casa','Vagas filtradas pela sua função, seus dias livres e a distância.']].map(([t,d])=>`<div><h3>${t}</h3><p>${d}</p></div>`).join('');
+$('laws').innerHTML=[['Autonomia de verdade','O profissional escolhe os chamados e pode recusar sem punição.'],['Sem fraude na folga','A empresa onde a pessoa tem carteira fica bloqueada para ela como freela.'],['Descanso protegido','2 folgas por semana, regra de domingos e limite de horas semanais checados na escala.']].map(([t,d])=>`<li><strong>${t}</strong>${d}</li>`).join('');
+
+
+const SECS=[['inicio','Início'],['empresas','Para empresas'],['como','Como funciona'],['profissionais','Para profissionais'],['final','Comece agora']];
+let shown=[];
+const dotObs=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){const i=shown.findIndex(x=>x[0]===e.target.id);$('dots').querySelectorAll('a').forEach((a,k)=>a.classList.toggle('on',k===i))}}),{threshold:.55});
+function buildDots(){shown=SECS.filter(([id])=>getComputedStyle($(id)).display!=='none');
+ $('dots').innerHTML=shown.map(([id,l])=>`<a href="#${id}" title="${l}" aria-label="${l}"></a>`).join('');
+ dotObs.disconnect();shown.forEach(([id])=>dotObs.observe($(id)))}
+document.querySelectorAll('[data-go]').forEach(el=>el.addEventListener('click',e=>{e.preventDefault();const t=el.dataset.go;setAud(t);requestAnimationFrame(()=>$(t==='emp'?'empresas':'profissionais').scrollIntoView({behavior:'smooth'}))}));
+
+/* ---------- cadastros em conversa (empresa e profissional) ----------
+   O roteiro (ordem e validações) fica aqui; o atendimento é do Claude, no backend:
+     POST /api/onboarding/turn   {flow, field, question, value, history} -> {enabled, intent, value, reply[]}
+     POST /api/onboarding/submit {flow, data} -> {signup_id, dev_code?}
+   Sem chave do Claude (ou se a chamada falhar) a conversa segue só com o roteiro local.
+   CPF, CNPJ, celular e e-mail nunca vão para o modelo quando já são válidos. */
+const SEGS=['Moda','Calçados','Concessionária','Supermercado','Farmácia','Ótica','Outro varejo'];
+const SIZE={'Até 10':8,'11 a 30':20,'31 a 80':50,'Mais de 80':120};
+const DIAS=['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'];
+const dig=v=>String(v).replace(/\D/g,'');
+const mCnpj=v=>{v=dig(v).slice(0,14);return v.replace(/^(\d{2})(\d)/,'$1.$2').replace(/^(\d{2})\.(\d{3})(\d)/,'$1.$2.$3').replace(/\.(\d{3})(\d)/,'.$1/$2').replace(/(\d{4})(\d)/,'$1-$2')};
+const mCpf=v=>{v=dig(v).slice(0,11);return v.replace(/(\d{3})(\d)/,'$1.$2').replace(/(\d{3})(\d)/,'$1.$2').replace(/(\d{3})(\d{1,2})$/,'$1-$2')};
+const mTel=v=>{v=dig(v).slice(0,11);if(v.length<=2)return v.length?'('+v:'';if(v.length<=6)return`(${v.slice(0,2)}) ${v.slice(2)}`;return v.length<=10?`(${v.slice(0,2)}) ${v.slice(2,6)}-${v.slice(6)}`:`(${v.slice(0,2)}) ${v.slice(2,7)}-${v.slice(7)}`};
+function cnpjOk(c){c=dig(c);if(c.length!==14||/^(\d)\1+$/.test(c))return false;const dv=n=>{let s=0,p=n-7;for(let i=0;i<n;i++){s+=+c[i]*p--;if(p<2)p=9}const r=s%11;return r<2?0:11-r};return dv(12)===+c[12]&&dv(13)===+c[13]}
+function cpfOk(c){c=dig(c);if(c.length!==11||/^(\d)\1+$/.test(c))return false;const dv=n=>{let s=0;for(let i=0;i<n;i++)s+=+c[i]*(n+1-i);const r=s*10%11;return r===10?0:r};return dv(9)===+c[9]&&dv(10)===+c[10]}
+const emailOk=v=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+const telOk=v=>[10,11].includes(dig(v).length);
+const FNAMES=AREAS;
+const OBS={};const mk=()=>({i:0,d:{},hist:[],busy:false,started:false,gen:0,mode:'chat',asked:-1});
+let F='emp',OB=OBS.emp=mk();
+const first=()=>(OB.d.nome||'').split(' ')[0];
+const FL={
+ emp:{title:'Cadastro da empresa',
+  steps:[
+   {k:'nome',q:()=>['Oi! Aqui é do time da Tavat. Vou montar a conta da sua empresa em uns 2 minutos, por aqui mesmo.','Pra começar: como posso te chamar?'],ph:'Seu nome completo',ok:v=>v.trim().length>=3||'Me conta seu nome, por favor. Pode ser o completo, é ele que vai na conta.'},
+   {k:'emp',q:()=>[`Prazer, ${first()}! Qual é o nome da empresa?`],ph:'Ex.: Vértice Moda',ok:v=>v.trim().length>=2||'Qual o nome da empresa?'},
+   {k:'seg',q:()=>[`${OB.d.emp}, anotado. Em qual segmento vocês atuam?`],chips:SEGS,ph:'Ou escreva o segmento',ok:v=>v.trim().length>=2||'Escolhe uma das opções ou escreve o segmento.'},
+   {k:'size',q:()=>['E quantas pessoas trabalham na escala hoje, mais ou menos?'],chips:Object.keys(SIZE),ph:'Ou digite o número',inputmode:'numeric',
+    ok:v=>{const n=SIZE[v]||+dig(v);return(n>0&&n<=20000&&(!!SIZE[v]||dig(v).length===String(v).trim().length))||'Pode ser um número aproximado de pessoas, tipo 15.'},
+    after:v=>{const n=SIZE[v]||+dig(v),dm=Math.round(n*52/12);return[`Com ${SIZE[v]?'cerca de '+n:n} pessoas na 5x2, são umas ${dm} diárias por mês que ficam descobertas, ${first()}.`,'É exatamente aí que a Tavat entra: a gente mostra onde vai faltar gente e cobre com profissionais perto da loja.']}},
+   {k:'cnpj',q:()=>['Agora uma parte mais burocrática, prometo que é rápida. Qual o CNPJ?'],ph:'00.000.000/0000-00',inputmode:'numeric',mask:mCnpj,ok:v=>cnpjOk(v)||'Esse CNPJ não fechou a conta dos dígitos. Confere pra mim?'},
+   {k:'end',q:()=>['Onde fica a operação? Pode ser o endereço ou o shopping.'],ph:'Ex.: Shopping Moema · São Paulo',ok:v=>v.trim().length>=4||'Me passa o endereço ou o nome do shopping.'},
+   {k:'cpf',q:()=>[`Agora o seu acesso, ${first()}: na Tavat você entra com CPF e senha. Qual o seu CPF?`],ph:'000.000.000-00',inputmode:'numeric',mask:mCpf,ok:v=>cpfOk(v)||'Esse CPF não bateu. Confere os números pra mim?'},
+   {k:'email',q:()=>['Qual e-mail você usa no trabalho? É pra onde vão os avisos e as notas fiscais.'],ph:'voce@empresa.com.br',inputmode:'email',ok:v=>emailOk(v.trim())||'Acho que faltou alguma coisa nesse e-mail. Pode conferir?'},
+   {k:'tel',q:()=>['E um celular com WhatsApp, pra gente te avisar quando a escala precisar de atenção.'],ph:'(11) 98765-4321',inputmode:'tel',mask:mTel,ok:v=>telOk(v)||'Coloca o DDD e o número completo, por favor.'},
+   {k:'termos',q:()=>['Última coisa: você aceita os termos de uso e a política de privacidade da Tavat?'],chips:['Aceito','Quero ler antes'],noText:true,
+    ok:v=>v==='Aceito'||'Claro. Os termos e a política ficam no site da Tavat (no protótipo eles ainda não existem). Quando quiser seguir, é só tocar em "Aceito".'}],
+  lbl:{nome:'Responsável',emp:'Empresa',seg:'Segmento',size:'Pessoas na escala',cnpj:'CNPJ',end:'Endereço',cpf:'CPF (login)',email:'E-mail',tel:'Celular'},
+  cta:'Criar conta da empresa',
+  form:()=>`<h2 style="font-size:28px;margin-top:8px">Cadastro de empresa</h2><p class="sub" style="font-size:15px;margin-top:6px">Depois do cadastro, você configura a operação e importa sua equipe.</p>
+   <form class="frm" id="frm" novalidate>${fi('emp','Nome da empresa','Ex.: Vértice Moda')}
+   <div class="two2">${fi('cnpj','CNPJ','00.000.000/0000-00','inputmode="numeric"')}<label>Segmento<select id="f_seg"><option value="">Escolha</option>${SEGS.map(x=>`<option>${x}</option>`).join('')}</select></label></div>
+   ${fi('end','Endereço ou shopping','Ex.: Shopping Moema · São Paulo')}
+   <div class="two2">${fi('nome','Nome do responsável','Quem vai administrar a conta')}${fi('size','Pessoas na escala','Ex.: 15','inputmode="numeric"')}</div>
+   ${fi('cpf','CPF do responsável (é o login)','000.000.000-00','inputmode="numeric"')}
+   <div class="two2">${fi('email','E-mail do responsável','voce@empresa.com.br','type="email"')}${fi('tel','Celular','(11) 98765-4321','inputmode="tel"')}</div>
+   ${termsBox()}</form>`,
+  masks:{cnpj:mCnpj,tel:mTel,cpf:mCpf},
+  check:g=>{const e=[];if(g('emp').length<2)e.push('nome da empresa');if(!cnpjOk(g('cnpj')))e.push('CNPJ');if(!g('seg'))e.push('segmento');if(g('end').length<4)e.push('endereço');if(g('nome').length<3)e.push('responsável');if(!cpfOk(g('cpf')))e.push('CPF');if(!emailOk(g('email')))e.push('e-mail');if(!telOk(g('tel')))e.push('celular');return e},
+  keys:['emp','cnpj','seg','end','nome','size','cpf','email','tel'],
+  done:()=>({h:`Cadastro da ${OB.d.emp} feito, ${first()}!`,p:'Sua demonstração de 48 horas, com até 20 pessoas, já está reservada. Falta só criar sua senha. Depois:',
+   steps:['Cadastre o horário e as equipes','Importe os colaboradores (planilha ou API)','Aprove a escala 5x2 até o dia 25','Publique as lacunas como vagas'],btn:'Criar minha senha'})},
+ pro:{title:'Cadastro para renda extra',
+  steps:[
+   {k:'nome',q:()=>['Oi! Que bom te ver por aqui. Vou te cadastrar pra receber vagas de renda extra nos seus dias livres. Leva uns 2 minutos.','Qual é o seu nome completo? Do jeito que está no documento.'],ph:'Seu nome completo',ok:v=>v.trim().split(/\s+/).length>=2||'Preciso do nome e do sobrenome, igual ao documento. É ele que vai no contrato.'},
+   {k:'funcao',q:()=>[`Prazer, ${first()}! Qual é a sua área de atuação?`],chips:FNAMES,ph:'Ou escreva sua área',ok:v=>v.trim().length>=3||'Escolhe uma opção ou escreve sua área.'},
+   {k:'dias',q:()=>['Quais dias você tem livre pra trabalhar? Pode marcar mais de um.'],chips:DIAS,multi:true,noText:true,ok:v=>!!v||'Marca pelo menos um dia.',
+    after:v=>{const n=v.split(', ').length,ai=AREAS.indexOf(OB.d.funcao),job=refFor(ai<0?2:ai,'Goiânia'),m=job.v*4*n;
+     return[`Olha só: ${n===1?'só com '+v.toLowerCase():'com '+n+' dias por semana'}, dá pra tirar até ${brl(m)} por mês, ${first()}.`,`A conta usa uma diária de referência de ${brl(job.v)} (${job.title}, ${job.city}). Agora vamos deixar seu perfil pronto pra receber as vagas.`]}},
+   {k:'bairro',q:()=>['Em que bairro e cidade você mora? Assim eu te mostro vagas perto de casa.'],ph:'Ex.: Vila Mariana · São Paulo',ok:v=>v.trim().length>=4||'Me passa o bairro e a cidade.'},
+   {k:'cpf',q:()=>['Pra trabalhar com contrato certinho e receber direitinho, preciso do seu CPF.'],ph:'000.000.000-00',inputmode:'numeric',mask:mCpf,ok:v=>cpfOk(v)||'Esse CPF não bateu. Confere os números pra mim?'},
+   {k:'tel',q:()=>['Qual seu celular com WhatsApp? É por lá que as vagas chegam.'],ph:'(11) 98765-4321',inputmode:'tel',mask:mTel,ok:v=>telOk(v)||'Coloca o DDD e o número completo, por favor.'},
+   {k:'email',q:()=>['E um e-mail, pra você entrar no app e receber os recibos.'],ph:'voce@email.com',inputmode:'email',ok:v=>emailOk(v.trim())||'Acho que faltou alguma coisa nesse e-mail. Pode conferir?'},
+   {k:'vinc',q:()=>['Você tem carteira assinada numa empresa que já usa a Tavat?'],chips:['Não','Sim'],noText:true,ok:v=>['Não','Sim'].includes(v)||'É só tocar em Sim ou Não.'},
+   {k:'vempresa',skip:d=>d.vinc!=='Sim',q:()=>['Qual empresa? A gente manda o pedido de vínculo pra ela aprovar, e você passa a ver sua escala no app.','Por lei, ela fica bloqueada pra você como freela, mas todas as outras continuam liberadas.'],ph:'Nome da empresa',ok:v=>v.trim().length>=2||'Qual o nome da empresa?'},
+   {k:'termos',q:()=>['Última coisa: você aceita os termos de uso e a política de privacidade da Tavat?'],chips:['Aceito','Quero ler antes'],noText:true,
+    ok:v=>v==='Aceito'||'Claro. Os termos e a política ficam no site da Tavat (no protótipo eles ainda não existem). Quando quiser seguir, é só tocar em "Aceito".'}],
+  lbl:{nome:'Nome',funcao:'Área',dias:'Dias livres',bairro:'Bairro e cidade',cpf:'CPF',tel:'Celular',email:'E-mail',vempresa:'Vínculo com'},
+  cta:'Criar meu perfil',
+  form:()=>`<h2 style="font-size:28px;margin-top:8px">Cadastro para renda extra</h2><p class="sub" style="font-size:15px;margin-top:6px">Pra fazer freelas nas folgas e, se você é CLT numa empresa que usa a Tavat, ver sua escala.</p>
+   <form class="frm" id="frm" novalidate>${fi('nome','Nome completo','Como está no documento')}
+   <div class="two2">${fi('cpf','CPF','000.000.000-00','inputmode="numeric"')}${fi('tel','Celular','(11) 98765-4321','inputmode="tel"')}</div>
+   ${fi('email','E-mail','voce@email.com','type="email"')}
+   <div class="two2"><label>Área de atuação<select id="f_funcao"><option value="">Escolha</option>${FNAMES.map(x=>`<option>${x}</option>`).join('')}</select></label>${fi('bairro','Bairro e cidade','Ex.: Vila Mariana · São Paulo')}</div>
+   <div><div style="font-size:13px;font-weight:600;color:var(--mut);margin-bottom:6px">Dias livres para freela</div><div class="dys">${DIAS.map((x,i)=>`<label><input type="checkbox" id="f_d${i}">${x}</label>`).join('')}</div></div>
+   ${fi('vempresa','Empresa onde você tem carteira assinada (opcional)','Só se ela já usa a Tavat')}
+   ${termsBox()}</form>`,
+  masks:{cpf:mCpf,tel:mTel},
+  check:g=>{const e=[];if(g('nome').split(/\s+/).length<2)e.push('nome completo');if(!cpfOk(g('cpf')))e.push('CPF');if(!telOk(g('tel')))e.push('celular');if(!emailOk(g('email')))e.push('e-mail');if(!g('funcao'))e.push('área de atuação');if(g('bairro').length<4)e.push('bairro e cidade');if(!DIAS.some((_,i)=>$('f_d'+i).checked))e.push('dias livres');return e},
+  keys:['nome','cpf','tel','email','funcao','bairro','vempresa'],
+  done:()=>({h:`Perfil criado, ${first()}!`,p:`Agora é só esperar as vagas${OB.d.dias?' de '+OB.d.dias.toLowerCase():''}. Pra começar a receber:`,
+   steps:['Crie sua senha no primeiro acesso (CPF + código)','Confira seus dias livres e a distância no app','Aceite sua primeira vaga perto de casa','Receba no Pix ao fim de cada trabalho'],btn:'Criar minha senha'})}
+};
+const fi=(k,l,ph,extra='')=>`<label>${l}<input id="f_${k}" placeholder="${ph}" ${extra}></label>`;
+const termsBox=()=>`<label class="ck"><input type="checkbox" id="f_termos" ${OB.d.termos?'checked':''}> Li e aceito os termos de uso e a política de privacidade.</label><div class="ferr" id="fErr"></div><button class="btn" type="submit">${FL[F].cta}</button>`;
+const STEPS=()=>FL[F].steps;
+const log=()=>$('obLog'),scrollEnd=()=>{const b=$('obB');b.scrollTop=b.scrollHeight};
+function who(){const lg=log(),last=lg.lastElementChild;if(!(last&&last.dataset.bot)){const w=document.createElement('div');w.className='who';w.dataset.bot=1;w.innerHTML='<i>T</i>Tavat';lg.appendChild(w)}}
+function bubble(cls,text,replay){if(cls.startsWith('bot'))who();const m=document.createElement('div');m.className='msg '+cls;m.textContent=text;if(cls.startsWith('bot'))m.dataset.bot=1;log().appendChild(m);if(!replay)OB.hist.push({cls,text});scrollEnd()}
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function say(lines,cls='bot'){const g=OB.gen,me=OB;OB.busy=true;setInput(null);for(const l of lines){who();const t=document.createElement('div');t.className='typing';t.dataset.bot=1;t.innerHTML='<b></b><b></b><b></b>';log().appendChild(t);scrollEnd();await wait(Math.min(1100,350+l.length*9));if(g!==me.gen||me!==OB){t.remove();return false}t.remove();bubble(cls,l)}OB.busy=false;return true}
+const live=()=>STEPS().filter(s=>!(s.skip&&s.skip(OB.d)));
+function progress(){const all=live(),done=all.filter(s=>OB.d[s.k]).length;$('obP').style.width=Math.round(100*done/all.length)+'%'}
+function curStep(){while(OB.i<STEPS().length&&STEPS()[OB.i].skip&&STEPS()[OB.i].skip(OB.d))OB.i++;return STEPS()[OB.i]}
+function setInput(st){const c=$('obC'),t=$('obT'),f=$('obF');c.innerHTML='';if(!st){t.disabled=true;return}
+ c.innerHTML=(st.chips||[]).map(x=>`<button type="button">${x}</button>`).join('')+(st.multi?'<button type="button" class="ok" disabled>Pronto</button>':'');
+ const bs=[...c.querySelectorAll('button')];
+ if(st.multi){const ok=bs.pop(),sel=new Set((OB.d[st.k]||'').split(', ').filter(Boolean));bs.forEach(b=>{b.classList.toggle('on',sel.has(b.textContent));b.onclick=()=>{b.classList.toggle('on');ok.disabled=!c.querySelector('.on')}});ok.disabled=!sel.size;
+  ok.onclick=()=>answer(bs.filter(b=>b.classList.contains('on')).map(b=>b.textContent).join(', '))}
+ else bs.forEach(b=>b.onclick=()=>answer(b.textContent));
+ f.style.display=st.noText?'none':'';t.disabled=false;t.value=OB.d[st.k]&&!st.noText?OB.d[st.k]:'';t.placeholder=st.ph||'';t.inputMode=st.inputmode||'text';t.oninput=st.mask?()=>{t.value=st.mask(t.value)}:null;if(!st.noText)t.focus()}
+// Atendimento: Claude no backend; o roteiro local é a reserva (e a palavra final na validação).
+const STRUCT=new Set(['cpf','cnpj','tel','email']);
+let AI=null;
+async function aiOn(){if(AI===null){try{AI=(await (await fetch('/api/onboarding/status')).json()).enabled===true}catch{AI=false}}return AI}
+async function askAI(step,value){
+ try{const r=await fetch('/api/onboarding/turn',{method:'POST',headers:{'content-type':'application/json'},
+  body:JSON.stringify({flow:F,field:step.k,question:step.q().join(' '),value:String(value).slice(0,400),
+   history:OB.hist.filter(h=>!h.cls.includes('err')).slice(-8).map(h=>({bot:h.cls.startsWith('bot'),text:STRUCT.has(step.k)?'':h.text}))})});
+  if(!r.ok)return null;const j=await r.json();return j.enabled?j:null}catch{return null}}
+async function turn(step,value){
+ const v=String(value).trim(),local=step.ok(v);
+ // Botões e dados estruturados já válidos não passam pelo modelo.
+ if(step.noText||step.chips&&step.chips.includes(v)||(STRUCT.has(step.k)&&local===true)||!(await aiOn())){
+  if(typeof local==='string'||!local)return{err:typeof local==='string'?local:'Não entendi, pode repetir?'};
+  OB.d[step.k]=v;return{say:step.after?step.after(v):[]}}
+ const ai=await askAI(step,v);
+ if(!ai){if(typeof local==='string'||!local)return{err:typeof local==='string'?local:'Não entendi, pode repetir?'};OB.d[step.k]=v;return{say:step.after?step.after(v):[]}}
+ if(ai.intent!=='answer')return{err:ai.reply.join(' ')||(typeof local==='string'?local:'Não entendi, pode repetir?'),soft:true};
+ const val=step.mask?step.mask(ai.value||v):(ai.value||v),ok=step.ok(val);
+ if(typeof ok==='string'||!ok)return{err:typeof ok==='string'?ok:'Não entendi, pode repetir?'};
+ OB.d[step.k]=val;return{say:[...ai.reply,...(step.after?step.after(val):[])]}}
+async function answer(v){if(OB.busy||!String(v).trim())return;const st=curStep();bubble('me',v);OB.busy=true;setInput(null);const r=await turn(st,v);OB.busy=false;
+ if(r.err){if(await say([r.err],r.soft?'bot':'bot err'))setInput(st);return}
+ OB.i++;progress();if(r.say.length&&!await say(r.say))return;next()}
+async function next(){const st=curStep();if(!st)return summary();if(await say(st.q())){OB.asked=OB.i;setInput(st)}}
+function summary(){setInput(null);$('obI').style.display='none';say([`Pronto, ${first()}! Dá uma olhada se está tudo certo:`]).then(ok=>ok&&summaryCard())}
+function summaryCard(){const c=document.createElement('div');c.className='sum';const dl=document.createElement('dl');
+ Object.entries(FL[F].lbl).forEach(([k,l])=>{if(!OB.d[k])return;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=l;dd.textContent=OB.d[k];dl.append(dt,dd)});
+ const row=document.createElement('div');row.className='row2';row.innerHTML=`<button class="btn" id="obGo">${FL[F].cta}</button><button class="btn ghost" id="obFix">Corrigir algo</button>`;
+ c.append(dl,row);log().appendChild(c);scrollEnd();$('obGo').onclick=done;$('obFix').onclick=showForm}
+function showForm(){const fl=FL[F],d=OB.d;$('obAlt').hidden=true;OB.mode='form';OB.gen++;OB.busy=false;$('obI').style.display='none';$('obSw').hidden=false;
+ log().innerHTML=fl.form();
+ fl.keys.forEach(k=>{if(!d[k])return;const el=$('f_'+k);if(el.tagName==='SELECT'&&![...el.options].some(o=>o.value===d[k])){const o=document.createElement('option');o.textContent=d[k];el.appendChild(o)}el.value=d[k]});
+ if(F==='pro'&&d.dias)DIAS.forEach((x,i)=>$('f_d'+i).checked=d.dias.split(', ').includes(x));
+ Object.entries(fl.masks).forEach(([k,m])=>$('f_'+k).oninput=e=>e.target.value=m(e.target.value));
+ $('frm').onsubmit=e=>{e.preventDefault();const g=k=>$('f_'+k).value.trim(),er=fl.check(g);
+  if(er.length){$('fErr').textContent='Confira: '+er.join(', ')+'.';return}if(!$('f_termos').checked){$('fErr').textContent='Aceite os termos para continuar.';return}
+  fl.keys.forEach(k=>OB.d[k]=g(k));if(F==='pro'){OB.d.dias=DIAS.filter((_,i)=>$('f_d'+i).checked).join(', ');OB.d.vinc=OB.d.vempresa?'Sim':'Não'}OB.d.termos='Aceito';done()};
+ $('obB').scrollTop=0;$('obP').style.width='100%'}
+async function done(){if(OB.mode==='sending')return;const prev=OB.mode;$('obAlt').hidden=true;OB.mode='sending';OB.gen++;OB.busy=false;$('obI').style.display='none';$('obSw').hidden=true;$('obP').style.width='100%';
+ log().innerHTML='<div class="done"><p class="sub">Criando seu cadastro…</p></div>';
+ let res,err='';
+ try{const r=await fetch('/api/onboarding/submit',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({flow:F,data:{...OB.d,cpf:dig(OB.d.cpf||''),tel:dig(OB.d.tel||''),cnpj:dig(OB.d.cnpj||'')}})});
+  const j=await r.json().catch(()=>({}));if(r.ok)res=j;else err=(j.detail&&(j.detail.message||(typeof j.detail==='string'?j.detail:'')))||'Não foi possível concluir o cadastro. Confira os dados.'}
+ catch{err='Sem conexão. Tente de novo em instantes.'}
+ if(!res){OB.mode=prev==='form'?'form':'chat';log().innerHTML='';showForm();$('fErr').textContent=err;return}
+ OB.mode='done';const x=FL[F].done(),q=new URLSearchParams({cpf:dig(OB.d.cpf)});if(res.dev_code)q.set('code',res.dev_code);
+ log().innerHTML=`<div class="done"><div class="okc">✓</div><h2></h2><p class="sub" style="margin:10px auto 0;font-size:16px"></p>
+ ${res.dev_code?`<p class="sub" style="margin-top:14px">Ambiente de testes: seu código de primeiro acesso é <b style="letter-spacing:.15em">${res.dev_code}</b>. Na versão final ele chega por WhatsApp.</p>`:'<p class="sub" style="margin-top:14px">Você vai receber o código de primeiro acesso no WhatsApp.</p>'}
+ <ol>${x.steps.map((t,i)=>`<li><b>${i+1}</b>${t}</li>`).join('')}</ol>
+ <a class="btn" style="margin-top:26px" href="${FIRST}#${q}">${x.btn}</a></div>`;
+ log().querySelector('h2').textContent=x.h;log().querySelector('.done p').textContent=x.p;$('obB').scrollTop=0}
+function chatView(){$('obAlt').hidden=false;OB.mode='chat';$('obI').style.display='';$('obSw').hidden=true}
+function restartChat(){chatView();OB.gen++;OB.busy=false;log().innerHTML='';OB.hist=[];OB.i=0;curStep();while(curStep()&&OB.d[curStep().k])OB.i++;progress();
+ say([OB.i?(first()?`Voltamos à conversa, ${first()}. Seguindo de onde paramos.`:'Voltamos à conversa. Seguindo de onde paramos.'):'Vamos lá.']).then(ok=>ok&&next())}
+function rebuild(){$('obTitle').textContent=FL[F].title;$('obAlt').hidden=false;log().innerHTML='';
+ if(OB.mode==='form')return showForm();if(OB.mode==='done')return done();
+ chatView();OB.hist.forEach(h=>bubble(h.cls,h.text,true));progress();
+ if(!curStep()){$('obI').style.display='none';summaryCard()}else if(OB.asked===OB.i)setInput(curStep());else next()}
+function openOB(f){f=f==='pro'?'pro':'emp';$('ob').hidden=false;document.documentElement.style.overflow='hidden';
+ if(f!==F||!OB.started){OB.gen++;OB.busy=false;F=f;OB=OBS[f]||(OBS[f]=mk());const fresh=!OB.started;OB.started=true;
+  if(fresh){$('obTitle').textContent=FL[F].title;log().innerHTML='';chatView();progress();next()}else rebuild()}
+ else if(OB.mode==='chat'&&!OB.busy&&curStep())setInput(curStep())}
+function closeOB(){$('ob').hidden=true;document.documentElement.style.overflow=''}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-ob]');if(t){e.preventDefault();openOB(t.dataset.ob)}});
+$('obX').onclick=closeOB;addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('ob').hidden)closeOB()});
+$('obAltB').onclick=showForm;
+$('obSw').onclick=restartChat;
+$('obF').onsubmit=e=>{e.preventDefault();answer($('obT').value)};
+setAud('emp');calcEmp();calcPro();
+}
+</script>
+
+</body>
+</html>

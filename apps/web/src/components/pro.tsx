@@ -4,7 +4,7 @@
 // cabeçalho escuro, vagas em cartões, oferta em destaque, linha do tempo do trabalho e ganhos.
 // Ligado à API de hoje: a vaga é por candidatura (a empresa escolhe). O aceite imediato com
 // contagem regressiva está em docs/marketplace-regras.md e ainda não existe no servidor.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { ProProfile, type ProProfileData } from "./marketplace";
 import { Alert, brl, errMsg, fmtDate, useApi, weekday } from "./ui";
@@ -12,9 +12,26 @@ import { ProVerification, ProVerifyBanner } from "./verification";
 
 type Feed = { opportunity_id: string; company: string; title: string; description: string | null; area: string;
   work_date: string; start_time: string; end_time: string; daily_rate: number; city: string; distance_km: number | null;
-  slots_left: number; application_status: string | null };
+  slots_left: number; application_status: string | null; fill_mode: "instant" | "review"; offered: boolean;
+  exclusive_until: string | null; site_notes?: string | null };
 type Job = { engagement_id: string; status: string; company: string; title: string; work_date: string;
-  start_time: string; end_time: string; city: string; agreed_rate: number; reviewed: boolean };
+  start_time: string; end_time: string; city: string; agreed_rate: number; reviewed: boolean; undo_until: string | null;
+  cancelled_by: string | null };
+
+/** Segundos que faltam até `iso` (atualiza a cada segundo); null quando já passou. */
+function useLeft(iso: string | null) {
+  const calc = () => (iso ? Math.max(0, Math.round((Date.parse(iso) - Date.now()) / 1000)) : 0);
+  const [left, setLeft] = useState(calc);
+  useEffect(() => {
+    setLeft(calc());
+    if (!iso) return;
+    const t = window.setInterval(() => setLeft(calc()), 1000);
+    return () => window.clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [iso]);
+  return iso && left > 0 ? left : null;
+}
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 type Tab = "feed" | "jobs" | "money" | "me";
 type Filter = "best" | "today" | "weekend" | "near" | "rate";
@@ -186,7 +203,8 @@ function FeedList({ onOpen }: { onOpen: (o: Feed) => void }) {
       case "weekend": return all.filter((o) => isWeekend(o.work_date));
       case "near": return all.sort((a, b) => (a.distance_km ?? 999) - (b.distance_km ?? 999));
       case "rate": return all.sort((a, b) => b.daily_rate - a.daily_rate);
-      default: return all.sort((a, b) => score(b) - score(a));
+      // oferta feita a esta pessoa (exclusividade da onda 1) vem sempre primeiro
+      default: return all.sort((a, b) => Number(b.offered && !b.application_status) - Number(a.offered && !a.application_status) || score(b) - score(a));
     }
   }, [feed.data, f]);
 
@@ -209,6 +227,7 @@ function FeedList({ onOpen }: { onOpen: (o: Feed) => void }) {
             <article key={o.opportunity_id} className={`pa-card${o.work_date === todayIso() ? " today" : ""}`}>
               <div className="pa-card-top">
                 {o.work_date === todayIso() ? <span className="pa-badge today">HOJE</span> : <span className="pa-badge">{o.area.toUpperCase()}</span>}
+                {o.fill_mode === "instant" && <span className="pa-badge acc">{o.offered ? "PARA VOCÊ" : "ACEITE NA HORA"}</span>}
                 {o.slots_left <= 2 && o.slots_left > 0 && <span className="pa-badge warn">{o.slots_left === 1 ? "ÚLTIMA VAGA" : "2 VAGAS"}</span>}
                 <span className="pa-sp" />
                 {o.distance_km != null && <span className="pa-dist"><I n="pin" s={13} />{o.distance_km.toLocaleString("pt-BR")} km</span>}
@@ -220,7 +239,7 @@ function FeedList({ onOpen }: { onOpen: (o: Feed) => void }) {
               <div className="pa-when"><I n="clock" s={14} />{dayLabel(o.work_date)} · {hm(o.start_time)}–{hm(o.end_time)}</div>
               {mine
                 ? <div className={`pa-state ${mine}`}>{mine === "applied" ? "Candidatura enviada · a empresa está escolhendo" : mine === "accepted" ? "Você foi escolhido(a)! Veja em Trabalhos" : mine === "rejected" ? "A empresa escolheu outra pessoa" : "Candidatura retirada"}</div>
-                : <button type="button" className="pa-cta" onClick={() => onOpen(o)}>Ver vaga</button>}
+                : <button type="button" className="pa-cta" onClick={() => onOpen(o)}>{o.fill_mode === "instant" ? "Ver e aceitar" : "Ver vaga"}</button>}
             </article>
           );
         })}
@@ -234,7 +253,29 @@ function Offer({ o, onClose, onApplied }: { o: Feed; onClose: () => void; onAppl
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [ok, setOk] = useState(false);
+  const [eng, setEng] = useState<{ id: string; until: string } | null>(null);
+  const exclusive = useLeft(o.exclusive_until);
+  const undoLeft = useLeft(eng?.until ?? null);
+  const instant = o.fill_mode === "instant";
   const h = hours(o.start_time, o.end_time);
+  async function accept() {
+    setBusy(true); setErr("");
+    try {
+      const r = await api<{ engagement_id: string; undo_seconds: number }>(`/opportunities/${o.opportunity_id}/accept`, { method: "POST" });
+      setEng({ id: r.engagement_id, until: new Date(Date.now() + r.undo_seconds * 1000).toISOString() });
+      setOk(true);
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  }
+  async function undo() {
+    if (!eng) return;
+    setBusy(true); setErr("");
+    try { await api(`/me/engagements/${eng.id}/undo`, { method: "POST" }); onApplied(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  }
+  async function decline() {
+    await api(`/opportunities/${o.opportunity_id}/decline`, { method: "POST" }).catch(() => {});
+    onApplied();
+  }
   async function apply() {
     setBusy(true); setErr("");
     try {
@@ -257,9 +298,23 @@ function Offer({ o, onClose, onApplied }: { o: Feed; onClose: () => void; onAppl
         <h2>{o.title}</h2>
         <div className="pa-line"><span><I n="shield" s={17} /></span><div><b>{o.company}</b><small>Empresa verificada pela Tavat (CNPJ e responsáveis conferidos)</small></div></div>
         <div className="pa-line"><span><I n="clock" s={17} /></span><div><b>{dayLabel(o.work_date)} · {hm(o.start_time)}–{hm(o.end_time)}</b><small>{h.toLocaleString("pt-BR")} h no local{h > 6 ? ", com intervalo" : ""}</small></div></div>
-        <div className="pa-line"><span><I n="pin" s={17} /></span><div><b>{o.distance_km != null ? `${o.distance_km.toLocaleString("pt-BR")} km de você` : o.city}</b><small>{o.city} · o endereço completo aparece quando a empresa escolher você</small></div></div>
+        <div className="pa-line"><span><I n="pin" s={17} /></span><div><b>{o.distance_km != null ? `${o.distance_km.toLocaleString("pt-BR")} km de você` : o.city}</b><small>{o.city} · o endereço completo aparece {instant ? "quando você aceitar" : "quando a empresa escolher você"}</small></div></div>
         {o.description && <p className="pa-desc">{o.description}</p>}
-        {ok ? (
+        {o.site_notes && <p className="pa-desc"><b>Orientações do local:</b> {o.site_notes}</p>}
+        {instant ? (ok ? (
+          <>
+            <div className="pa-ok"><I n="check" /><div><b>Trabalho confirmado!</b><span>Ele já está em Trabalhos, com o endereço. Lembramos você 24 h e 2 h antes.</span></div></div>
+            {err && <Alert>{err}</Alert>}
+            {undoLeft && <button type="button" className="pa-later" onClick={undo} disabled={busy}>Desfazer sem penalidade ({mmss(undoLeft)})</button>}
+          </>
+        ) : (
+          <>
+            {exclusive && <p className="pa-excl"><I n="bolt" s={14} />Só você e poucos outros veem esta vaga por mais <b>{mmss(exclusive)}</b>.</p>}
+            {err && <Alert>{err}</Alert>}
+            <button type="button" className="pa-go" onClick={accept} disabled={busy}>{busy ? "Confirmando…" : `Aceitar por ${brl(o.daily_rate)}`}</button>
+            <p className="pa-note"><I n="info" s={14} />Quem aceitar primeiro leva. Você pode desfazer em até 5 minutos sem penalidade.</p>
+          </>
+        )) : ok ? (
           <div className="pa-ok"><I n="check" /><div><b>Candidatura enviada!</b><span>A empresa escolhe entre os candidatos. Se for você, a vaga aparece em Trabalhos.</span></div></div>
         ) : (
           <>
@@ -267,10 +322,11 @@ function Offer({ o, onClose, onApplied }: { o: Feed; onClose: () => void; onAppl
               <textarea rows={2} maxLength={500} value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Ex.: Já trabalhei 2 anos em loja de shopping." /></label>
             {err && <Alert>{err}</Alert>}
             <button type="button" className="pa-go" onClick={apply} disabled={busy}>{busy ? "Enviando…" : "Quero essa vaga"}</button>
-            <p className="pa-note"><I n="info" s={14} />Hoje a empresa escolhe entre os candidatos. O aceite na hora (quem aceitar primeiro leva) está chegando.</p>
+            <p className="pa-note"><I n="info" s={14} />Nesta vaga a empresa escolhe entre os candidatos.</p>
           </>
         )}
-        <button type="button" className="pa-later" onClick={ok ? onApplied : onClose}>{ok ? "Voltar para as vagas" : "Agora não"}</button>
+        {ok ? <button type="button" className="pa-later" onClick={onApplied}>Voltar para as vagas</button>
+          : <button type="button" className="pa-later" onClick={instant && o.offered ? decline : onClose}>{instant && o.offered ? "Não posso" : "Agora não"}</button>}
       </section>
     </div>
   );
@@ -288,7 +344,9 @@ function JobList({ jobs, error, onOpen }: { jobs: Job[] | null; error: string; o
       <div className="pa-job-d"><b>{fmtDate(j.work_date, { day: "2-digit" })}</b><small>{weekday(j.work_date)}</small></div>
       <div className="pa-job-b"><b>{j.title}</b><small>{j.company} · {hm(j.start_time)}–{hm(j.end_time)}</small></div>
       <div className="pa-job-r"><b>{brl(j.agreed_rate).replace(",00", "")}</b>
-        <span className={`tag ${JOB_ST[j.status]?.[1] ?? ""}`}>{j.work_date === today && j.status === "confirmed" ? "Hoje" : JOB_ST[j.status]?.[0] ?? j.status}</span>
+        <span className={`tag ${JOB_ST[j.status]?.[1] ?? ""}`}>{j.work_date === today && j.status === "confirmed" ? "Hoje"
+          : j.status === "cancelled" && j.cancelled_by ? (j.cancelled_by === "professional" ? "Você desistiu" : j.cancelled_by === "company" ? "Cancelado pela empresa" : "Cancelado")
+          : JOB_ST[j.status]?.[0] ?? j.status}</span>
         {j.status === "completed" && !j.reviewed && <span className="tag warn">Avaliar</span>}
       </div>
     </button>
@@ -306,7 +364,13 @@ function JobDetail({ j, onBack, onChange }: { j: Job; onBack: () => void; onChan
   const [err, setErr] = useState("");
   const [rating, setRating] = useState(0);
   const [out, setOut] = useState(false);
+  const undoLeft = useLeft(j.undo_until);
   const today = todayIso();
+  async function undo() {
+    setBusy(true); setErr("");
+    try { await api(`/me/engagements/${j.engagement_id}/undo`, { method: "POST" }); onChange(); onBack(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  }
   async function act(action: string, r?: number) {
     setBusy(true); setErr("");
     try {
@@ -317,7 +381,7 @@ function JobDetail({ j, onBack, onChange }: { j: Job; onBack: () => void; onChan
   }
   const st = j.status;
   const steps: [boolean, boolean, string, string][] = [
-    [true, false, "Vaga confirmada", "A empresa escolheu você"],
+    [true, false, "Vaga confirmada", undoLeft ? `Você pode desfazer por mais ${mmss(undoLeft)}` : "O trabalho está na sua agenda"],
     [["checked_in", "completed"].includes(st), st === "confirmed", "Chegada", "Toque em Cheguei quando estiver no local"],
     [out || st === "completed", st === "checked_in" && !out, "Saída", "Registra o horário em que você saiu"],
     [st === "completed", st === "checked_in" && out, "Concluído pela empresa", "A empresa confirma o trabalho"],
@@ -332,6 +396,8 @@ function JobDetail({ j, onBack, onChange }: { j: Job; onBack: () => void; onChan
       </header>
       <div className="pa-body">
         {st === "confirmed" && <div className="pa-banner"><I n="check" /><span>A vaga é sua! Combine os detalhes com a empresa e chegue com 15 min de antecedência.</span></div>}
+        {st === "confirmed" && undoLeft && (
+          <button type="button" className="pa-later" onClick={undo} disabled={busy}>Desfazer sem penalidade ({mmss(undoLeft)})</button>)}
         <section className="pa-box">
           <div className="pa-card-mid"><div><h3>{j.title}</h3><small>{j.company} · {j.city}</small></div><div className="pa-rate"><b>{brl(j.agreed_rate).replace(",00", "")}</b><small>combinado</small></div></div>
           <div className="pa-when"><I n="clock" s={14} />{dayLabel(j.work_date)} · {hm(j.start_time)}–{hm(j.end_time)}</div>

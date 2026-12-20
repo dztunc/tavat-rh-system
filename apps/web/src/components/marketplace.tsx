@@ -29,7 +29,7 @@ export function CompanyOpportunities({ tenantId }: { tenantId: string }) {
   return (
     <>
       <div className="row" style={{ marginBottom: 12 }}>
-        <p className="muted" style={{ flex: 1 }}>Vagas avulsas para cobrir faltas. Profissionais da região se candidatam; você escolhe.</p>
+        <p className="muted" style={{ flex: 1 }}>Vagas avulsas para demandas pontuais. No aceite imediato, quem aceitar primeiro leva; nas outras, você escolhe entre os candidatos.</p>
         <button className="btn" onClick={() => setCreating(true)}>Nova vaga</button>
       </div>
       <Alert>{list.error}</Alert>
@@ -64,7 +64,7 @@ function NewOpportunity({ tenantId, onClose }: { tenantId: string; onClose: (id?
   const areas = useApi<Area[]>("/areas");
   const org = useApi<{ branches: { id: string; name: string; city: string | null }[] }>(`/tenants/${tenantId}/org`);
   const [f, setF] = useState({ title: "", area_id: "", work_date: "", start_time: "10:00", end_time: "18:00",
-    slots: 1, daily_rate: 150, branch_id: "", description: "" });
+    slots: 1, daily_rate: 150, branch_id: "", description: "", site_notes: "", fill_mode: "instant" as "instant" | "review" });
   const [msg, setMsg] = useState("");
   useEffect(() => { if (org.data?.branches[0] && !f.branch_id) setF((x) => ({ ...x, branch_id: org.data!.branches[0].id })); },
     [org.data, f.branch_id]);
@@ -73,7 +73,7 @@ function NewOpportunity({ tenantId, onClose }: { tenantId: string; onClose: (id?
     try {
       const r = await api<{ id: string; compatible_professionals: number }>(`/tenants/${tenantId}/opportunities`, {
         method: "POST", body: JSON.stringify({ ...f, area_id: +f.area_id, branch_id: f.branch_id || null,
-          description: f.description || null }) });
+          description: f.description || null, site_notes: f.site_notes.trim() || null }) });
       onClose(r.id);
     } catch (err) { setMsg(errMsg(err)); }
   }
@@ -104,10 +104,23 @@ function NewOpportunity({ tenantId, onClose }: { tenantId: string; onClose: (id?
         </div>
         <div className="two">
           <label className="field"><span className="lbl">Quantas pessoas</span><input className="input" type="number" min={1} value={f.slots} onChange={set("slots")} /></label>
-          <label className="field"><span className="lbl">Diária (R$)</span><input className="input" type="number" min={1} step="5" value={f.daily_rate} onChange={set("daily_rate")} /></label>
+          <label className="field"><span className="lbl">Diária (R$)</span><input className="input" type="number" min={5} step="5" value={f.daily_rate} onChange={set("daily_rate")} /></label>
         </div>
-        <label className="field"><span className="lbl">Descrição (opcional)</span>
-          <input className="input" value={f.description} onChange={set("description")} /></label>
+        <label className="field"><span className="lbl">O que precisa ser feito (opcional)</span>
+          <input className="input" value={f.description} onChange={set("description")} maxLength={500}
+            placeholder="Ex.: atendimento no balcão e reposição de vitrine" /></label>
+        <label className="field"><span className="lbl">Orientações do local (opcional)</span>
+          <input className="input" value={f.site_notes} onChange={set("site_notes")} maxLength={1000}
+            placeholder="Ex.: apresentar-se na recepção; sapato fechado por norma de segurança" /></label>
+        <p className="muted small">Descreva o serviço e o local. A vaga não leva metas, pausas impostas nem a quem a
+          pessoa se reporta: o profissional é autônomo.</p>
+        <fieldset className="fill-mode">
+          <legend className="lbl">Como preencher</legend>
+          <label className={f.fill_mode === "instant" ? "on" : ""}><input type="radio" name="fill" checked={f.fill_mode === "instant"} onChange={() => setF({ ...f, fill_mode: "instant" })} />
+            <b>Aceite imediato</b><span>Os profissionais mais bem avaliados recebem primeiro; quem aceitar leva. Costuma preencher em minutos.</span></label>
+          <label className={f.fill_mode === "review" ? "on" : ""}><input type="radio" name="fill" checked={f.fill_mode === "review"} onChange={() => setF({ ...f, fill_mode: "review" })} />
+            <b>Escolher entre candidatos</b><span>Você recebe candidaturas e escolhe quem vai. Mais lento.</span></label>
+        </fieldset>
         <p className="muted small">A Tavat retém 15% de comissão sobre a diária na conclusão do trabalho.</p>
         <Alert>{msg}</Alert>
         <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn">Publicar vaga</button></div>
@@ -117,7 +130,7 @@ function NewOpportunity({ tenantId, onClose }: { tenantId: string; onClose: (id?
 }
 
 function OpportunityDetail({ tenantId, id, onClose }: { tenantId: string; id: string; onClose: () => void }) {
-  const d = useApi<{ opportunity: OppRow & { description: string | null }; applicants: Applicant[]; candidates: Candidate[] }>(
+  const d = useApi<{ opportunity: OppRow & { description: string | null; fill_mode?: string }; applicants: Applicant[]; candidates: Candidate[] }>(
     `/tenants/${tenantId}/opportunities/${id}`);
   const [msg, setMsg] = useState<{ kind: "err" | "ok"; text: string } | null>(null);
   const [review, setReview] = useState<string | null>(null);
@@ -133,8 +146,10 @@ function OpportunityDetail({ tenantId, id, onClose }: { tenantId: string; id: st
     <Modal title={o.title} onClose={onClose} wide>
       <p className="muted">{o.area} · {weekday(o.work_date)} {fmtDate(o.work_date)} · {o.start_time}–{o.end_time} · {o.city} · <b>{brl(o.daily_rate)}</b> · {o.slots} vaga(s)</p>
       {msg && <div style={{ marginTop: 10 }}><Alert kind={msg.kind}>{msg.text}</Alert></div>}
-      <h3 style={{ margin: "16px 0 8px" }}>Candidaturas</h3>
-      {!d.data.applicants.length ? <p className="muted small">Ninguém se candidatou ainda.</p> : (
+      {o.fill_mode === "instant"
+        ? <p className="muted small" style={{ marginTop: 10 }}><b>Aceite imediato:</b> os 10 profissionais mais bem avaliados recebem primeiro; aos 2 min, todos os compatíveis; aos 10 min, o feed. Quem aceitar primeiro leva, e você recebe um aviso.</p>
+        : <h3 style={{ margin: "16px 0 8px" }}>Candidaturas</h3>}
+      {o.fill_mode === "instant" ? null : !d.data.applicants.length ? <p className="muted small">Ninguém se candidatou ainda.</p> : (
         <ul className="people">
           {d.data.applicants.map((a) => (
             <li key={a.application_id}>
@@ -202,7 +217,7 @@ export type ProProfileData = Profile;
 type Profile = { headline: string | null; bio: string | null; city: string; state: string; max_distance_km: number;
   daily_rate: number | null; hourly_rate: number | null; status: string; areas: Area[];
   slots: { weekday: number; start_time: string; end_time: string }[]; share_availability: boolean;
-  avg_rating: number | null; jobs_done: number };
+  avg_rating: number | null; jobs_done: number; hide_below_rate?: boolean };
 
 export function ProProfile({ current, onSaved }: { current: Profile | null; onSaved: () => void }) {
   const areas = useApi<Area[]>("/areas");
@@ -210,6 +225,7 @@ export function ProProfile({ current, onSaved }: { current: Profile | null; onSa
   const [f, setF] = useState(() => ({
     headline: current?.headline ?? "", city: current?.city ?? "", state: current?.state ?? "",
     max_distance_km: current?.max_distance_km ?? 15, daily_rate: current?.daily_rate ?? "",
+    hide_below_rate: current ? !!current.hide_below_rate : true,
     area_ids: current?.areas.map((a) => a.id) ?? [] as number[],
     days: new Set(current?.slots.map((s) => s.weekday) ?? []),
     start: current?.slots[0]?.start_time ?? "08:00", end: current?.slots[0]?.end_time ?? "18:00",
@@ -224,7 +240,7 @@ export function ProProfile({ current, onSaved }: { current: Profile | null; onSa
         headline: f.headline || null, city: f.city, state: f.state, max_distance_km: f.max_distance_km,
         daily_rate: f.daily_rate === "" ? null : +f.daily_rate, area_ids: f.area_ids,
         slots: [...f.days].map((w) => ({ weekday: w, start_time: f.start, end_time: f.end })),
-        share_availability: f.share, active: f.active }) });
+        share_availability: f.share, active: f.active, hide_below_rate: f.hide_below_rate }) });
       onSaved();
     } catch (err) { setMsg(errMsg(err)); }
   }
@@ -262,9 +278,11 @@ export function ProProfile({ current, onSaved }: { current: Profile | null; onSa
         <label className="field"><span className="lbl">Das</span><input className="input" type="time" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} /></label>
         <label className="field"><span className="lbl">Até</span><input className="input" type="time" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} /></label>
       </div>
-      <label className="field"><span className="lbl">Diária pretendida (R$, opcional)</span>
+      <label className="field"><span className="lbl">Sua diária mínima (R$, opcional)</span>
         <input className="input" type="number" min={0} step="5" value={f.daily_rate}
           onChange={(e) => setF({ ...f, daily_rate: e.target.value === "" ? "" : +e.target.value })} /></label>
+      <label className="ck"><input type="checkbox" checked={f.hide_below_rate} disabled={f.daily_rate === ""}
+        onChange={(e) => setF({ ...f, hide_below_rate: e.target.checked })} /> Não me mostrar vagas abaixo da minha diária mínima</label>
       <label className="ck"><input type="checkbox" checked={f.share} onChange={(e) => setF({ ...f, share: e.target.checked })} /> Compartilhar minha disponibilidade com empresas no marketplace</label>
       <label className="ck"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Estou disponível para receber vagas</label>
       <p className="muted small" style={{ margin: "8px 0" }}>Empresas onde você tem carteira assinada não aparecem para você como freela (regra da CLT).</p>

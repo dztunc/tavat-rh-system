@@ -1,11 +1,11 @@
 ---
 title: O que vem por aí no marketplace
-description: As próximas formas de preencher vagas — aceite imediato, convite, leilão e destaque patrocinado — ainda em desenho.
+description: As próximas formas de preencher vagas — convite, leilão e destaque patrocinado — ainda em desenho.
 order: 4
 audience: Empresas e profissionais
 plan: Todos os planos
 status: planejado
-updated: 2026-12-19
+updated: 2026-12-20
 owner: time de Marketplace
 ---
 
@@ -13,14 +13,14 @@ owner: time de Marketplace
 As regras abaixo são a proposta em análise (versão 0.1). Valores e prazos podem mudar antes de chegar ao app.
 :::
 
-## Quatro formas de preencher uma vaga
+## Outras formas de preencher uma vaga
+
+O aceite imediato já funciona: veja [Abrir vagas](/docs/marketplace/abrir-vagas#como-preencher).
 
 | Forma | Como funciona | Inspiração |
 |---|---|---|
-| **Aceite imediato** | A vaga é oferecida em ondas: primeiro aos 10 melhores por 60 s, depois a quem está até 15 km, depois a todos. Quem aceitar primeiro fica com a vaga. | pedido de corrida |
 | **Convite direto** | A empresa convida de 1 a 5 profissionais (ex.: favoritos). Eles têm 30 min para aceitar. | catálogo de freelancers |
 | **Leilão de valor** | Se ninguém aceita, a diária sobe 5% a cada 15 min, até um teto que só a empresa vê. | leilão |
-| **Receber candidaturas** | O modelo de hoje: os profissionais se candidatam e a empresa escolhe. | |
 
 ## Ordem das vagas para o profissional
 

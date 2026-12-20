@@ -35,8 +35,9 @@ Empresa abre a vaga ──► profissionais compatíveis veem ──► candidat
 :::cartoes
 - [Abrir vagas e cobrir lacunas](/docs/marketplace/abrir-vagas) — Vaga manual ou automática a partir da escala.
 - [Escolher candidatos e acompanhar](/docs/marketplace/candidatos) — Candidaturas, aceite, conclusão e avaliação.
+- [Regras do marketplace](/docs/marketplace/regras) — Quem recebe cada vaga primeiro, recusa sem consequência e limites com a mesma empresa.
 - [Custos e comissão](/docs/marketplace/custos) — Diária, os 15% da Tavat e uma calculadora.
-- [O que vem por aí](/docs/marketplace/proximas-regras) — Aceite imediato, convites, leilão e destaque.
+- [O que vem por aí](/docs/marketplace/proximas-regras) — Convites, leilão e destaque.
 :::
 
 ## Regras de proteção

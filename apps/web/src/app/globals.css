@@ -526,3 +526,14 @@ img.v-file { min-height: 0; }
 .bell-list span { font-size: 13px; color: #44505e; }
 .bell-list small { font-size: 11.5px; color: var(--mut); }
 .bell-empty { padding: 18px 14px; color: var(--mut); font-size: 13px; text-align: center; }
+
+/* ---------------------------------------------------------------- fase 2: aceite imediato */
+.pa-badge.acc { background: #e6f5ff; color: #0078c2; }
+.pa-excl { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-radius: 10px; background: #e6f5ff; color: #0078c2; font-size: 13.5px; }
+.fill-mode { border: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 4px 0 8px; }
+.fill-mode legend { margin-bottom: 6px; }
+.fill-mode label { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.fill-mode label.on { border-color: var(--acc); background: var(--soft); }
+.fill-mode input { position: absolute; opacity: 0; pointer-events: none; }
+.fill-mode span { font-size: 12.5px; color: var(--mut); }
+@media (max-width: 640px) { .fill-mode { grid-template-columns: 1fr; } }

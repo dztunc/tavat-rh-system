@@ -1,4 +1,4 @@
-"""Marketplace (anexo 1): profissionais, vagas, candidaturas, contratações e avaliações."""
+"""Marketplace (anexo 1): profissionais, vagas, candidaturas, aceite imediato, trabalhos e avaliações."""
 
 from datetime import date, time
 from typing import Literal
@@ -8,14 +8,14 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
-from .. import inbox
+from .. import inbox, waves
 from ..auth import current_claims
 from ..billing import require_plan
 from ..db import system_tx, user_tx
 from ..scheduling.service import fmt_time
 
 router = APIRouter(tags=["marketplace"])
-NEW_JOB_PUSH_LIMIT = 30   # vaga nova avisa os mais compatíveis; o aceite imediato (próxima parte) troca isto por ondas
+NEW_JOB_PUSH_LIMIT = 30   # vaga por candidatura avisa os 30 mais compatíveis; aceite imediato usa as ondas (waves.py)
 
 
 def _rows(rows) -> list[dict]:
@@ -30,7 +30,7 @@ def _rows(rows) -> list[dict]:
 
 
 async def _staff_with_plan(conn, tenant_id: UUID):
-    """Gastar no marketplace (publicar, contratar) exige plano válido com o recurso marketplace."""
+    """Gastar no marketplace (publicar, escolher profissional) exige plano válido com o recurso marketplace."""
     await _staff(conn, tenant_id)
     await require_plan(conn, tenant_id, "marketplace")
     if not await conn.fetchval("select verification.tenant_verified($1)", tenant_id):
@@ -76,6 +76,8 @@ class ProfessionalIn(BaseModel):
     slots: list[Slot] = Field(default_factory=list)
     share_availability: bool = True
     active: bool = True
+    # não receber nem ver vagas abaixo da própria diária (o preço também é do profissional)
+    hide_below_rate: bool | None = None
 
 
 async def _professional(conn, user_id: str) -> dict | None:
@@ -96,6 +98,7 @@ async def _professional(conn, user_id: str) -> dict | None:
         "max_distance_km": p["max_distance_km"], "status": p["status"],
         "daily_rate": float(p["daily_rate"]) if p["daily_rate"] is not None else None,
         "hourly_rate": float(p["hourly_rate"]) if p["hourly_rate"] is not None else None,
+        "hide_below_rate": p["hide_below_rate"],
         "areas": [dict(a) for a in areas], "slots": _rows(slots), "share_availability": bool(consent),
         "avg_rating": float(rating["avg_rating"]) if rating["avg_rating"] is not None else None,
         "jobs_done": rating["jobs_done"],
@@ -115,15 +118,16 @@ async def put_professional(body: ProfessionalIn, claims: dict = Depends(current_
         loc = await conn.fetchval("select platform.city_location($1, $2)", body.city, body.state)
         await conn.execute(
             """insert into professionals.profiles (user_id, headline, bio, city, state, location, max_distance_km,
-                 daily_rate, hourly_rate, status)
-               values ($1::uuid, $2, $3, $4, upper($5), $6, $7, $8, $9, $10)
+                 daily_rate, hourly_rate, status, hide_below_rate)
+               values ($1::uuid, $2, $3, $4, upper($5), $6, $7, $8, $9, $10, coalesce($11, false))
                on conflict (user_id) do update set headline = excluded.headline, bio = excluded.bio,
                  city = excluded.city, state = excluded.state, location = excluded.location,
                  max_distance_km = excluded.max_distance_km, daily_rate = excluded.daily_rate,
                  hourly_rate = excluded.hourly_rate,
+                 hide_below_rate = coalesce($11, professionals.profiles.hide_below_rate),
                  status = case when professionals.profiles.status = 'blocked' then 'blocked' else excluded.status end""",
             uid, body.headline, body.bio, body.city, body.state, loc, body.max_distance_km, body.daily_rate,
-            body.hourly_rate, "active" if body.active else "paused")
+            body.hourly_rate, "active" if body.active else "paused", body.hide_below_rate)
         await conn.execute("delete from professionals.profile_areas where user_id = $1::uuid", uid)
         await conn.execute(
             "insert into professionals.profile_areas (user_id, area_id) select $1::uuid, unnest($2::smallint[])",
@@ -158,11 +162,13 @@ class ApplyIn(BaseModel):
 @router.post("/opportunities/{opportunity_id}/apply", status_code=201)
 async def apply(opportunity_id: UUID, body: ApplyIn, claims: dict = Depends(current_claims)):
     async with user_tx(claims) as conn:
-        o = await conn.fetchrow("select tenant_id, title, team_id, branch_id, work_date from marketplace.opportunities "
-                                "where id = $1", opportunity_id)
+        o = await conn.fetchrow("select tenant_id, title, team_id, branch_id, work_date, fill_mode "
+                                "from marketplace.opportunities where id = $1", opportunity_id)
         tenant = o["tenant_id"] if o else None
         if tenant is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Vaga não encontrada ou indisponível para você")
+        if o["fill_mode"] == "instant":
+            raise HTTPException(status.HTTP_409_CONFLICT, "Esta vaga é de aceite imediato: toque em Aceitar")
         try:
             aid = await conn.fetchval(
                 """insert into marketplace.applications (tenant_id, opportunity_id, professional_id, message)
@@ -181,6 +187,95 @@ async def apply(opportunity_id: UUID, body: ApplyIn, claims: dict = Depends(curr
                         body=f"{who} se candidatou para {o['work_date'].strftime('%d/%m')}. Veja o perfil e decida.",
                         data={"opportunity_id": str(opportunity_id), "application_id": str(aid)})
     return {"id": str(aid)}
+
+
+def _db_error(exc: Exception) -> str:
+    return (exc.args[0] if exc.args else "Não foi possível agora").split("\n")[0]
+
+
+async def recurrence_notice(conn, professional_id: str, tenant_id, work_date, team_id=None, branch_id=None) -> None:
+    """Avisa a empresa quando um profissional chega perto do limite de recorrência com ela.
+
+    O limite mantém o trabalho eventual (docs/modelo-intermediacao.md, 4.2). Já com o trabalho criado, a conta de
+    marketplace.recurrence inclui um trabalho hipotético a mais no mês: por isso o "- 1". A semana do trabalho
+    já conta na sequência, então week_streak é a sequência real.
+    """
+    r = await conn.fetchrow(
+        """select r.month_jobs - 1 as month_jobs, r.week_streak, l.max_jobs_month, l.max_consecutive_weeks, l.warn_before
+             from marketplace.recurrence($1::uuid, $2::uuid, $3) r cross join marketplace.rules l""",
+        professional_id, tenant_id, work_date)
+    near_month = r["month_jobs"] >= r["max_jobs_month"] - r["warn_before"]
+    near_weeks = r["week_streak"] >= r["max_consecutive_weeks"]
+    if not (near_month or near_weeks):
+        return
+    month = work_date.strftime("%m/%Y")
+    if not await inbox.once(f"recurrence:{professional_id}:{tenant_id}:{month}:{int(near_month)}{int(near_weeks)}",
+                            conn=conn):
+        return
+    who = await conn.fetchval("select matching.display_name($1::uuid)", professional_id)
+    parts = []
+    if near_month:
+        parts.append(f"{r['month_jobs']} de {r['max_jobs_month']} trabalhos permitidos em {month}")
+    if near_weeks:
+        parts.append(f"o limite de {r['max_consecutive_weeks']} semanas seguidas")
+    await inbox.add(await inbox.company_staff(conn, tenant_id, team_id=team_id, branch_id=branch_id),
+                    kind="recurrence_near_limit", tenant_id=tenant_id, path="/vagas", conn=conn, push=False,
+                    title=f"{who} está perto do limite com a sua empresa",
+                    body=f"{who} chegou a {' e a '.join(parts)}. O limite mantém o trabalho eventual e protege a sua "
+                         "empresa. Se a demanda é fixa, vale ter alguém fixo na equipe.")
+
+
+@router.post("/opportunities/{opportunity_id}/accept", status_code=201)
+async def accept(opportunity_id: UUID, claims: dict = Depends(current_claims)):
+    """Aceite imediato: quem aceitar primeiro leva. Pode desfazer em até 5 minutos sem penalidade."""
+    async with user_tx(claims) as conn:
+        try:
+            eid = await conn.fetchval("select marketplace.instant_accept($1)", opportunity_id)
+        except asyncpg.NoDataFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Vaga não encontrada") from exc
+        except asyncpg.CheckViolationError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, _db_error(exc)) from exc
+    async with system_tx() as conn:
+        g = await conn.fetchrow(
+            """select o.tenant_id, o.title, o.team_id, o.branch_id, o.work_date, o.start_time,
+                      matching.display_name($2::uuid) as who
+               from marketplace.opportunities o where o.id = $1""", opportunity_id, claims["sub"])
+        await inbox.add(await inbox.company_staff(conn, g["tenant_id"], team_id=g["team_id"], branch_id=g["branch_id"]),
+                        kind="offer_accepted", tenant_id=g["tenant_id"], path="/vagas", conn=conn,
+                        title=f"{g['who']} aceitou: {g['title']}",
+                        body=f"Trabalho confirmado para {g['work_date'].strftime('%d/%m')} às "
+                             f"{g['start_time'].strftime('%H:%M')}.",
+                        data={"opportunity_id": str(opportunity_id), "engagement_id": str(eid)})
+        await recurrence_notice(conn, claims["sub"], g["tenant_id"], g["work_date"], g["team_id"], g["branch_id"])
+    return {"engagement_id": str(eid), "undo_seconds": 300}
+
+
+@router.post("/opportunities/{opportunity_id}/decline")
+async def decline(opportunity_id: UUID, claims: dict = Depends(current_claims)):
+    async with user_tx(claims) as conn:
+        await conn.execute("select marketplace.decline_offer($1)", opportunity_id)
+    return {"ok": True}
+
+
+@router.post("/me/engagements/{engagement_id}/undo")
+async def undo(engagement_id: UUID, claims: dict = Depends(current_claims)):
+    async with user_tx(claims) as conn:
+        try:
+            opp = await conn.fetchval("select marketplace.undo_accept($1)", engagement_id)
+        except asyncpg.NoDataFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Trabalho não encontrado") from exc
+        except asyncpg.CheckViolationError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, _db_error(exc)) from exc
+    async with system_tx() as conn:
+        o = await conn.fetchrow("select tenant_id, title, team_id, branch_id from marketplace.opportunities where id = $1",
+                                opp)
+        who = await conn.fetchval("select matching.display_name($1::uuid)", claims["sub"])
+        await inbox.add(await inbox.company_staff(conn, o["tenant_id"], team_id=o["team_id"], branch_id=o["branch_id"]),
+                        kind="offer_undone", tenant_id=o["tenant_id"], path="/vagas", conn=conn,
+                        title=f"{who} desistiu: {o['title']}",
+                        body="Desistiu nos primeiros 5 minutos. A vaga voltou a ficar aberta para outros profissionais.",
+                        data={"opportunity_id": str(opp)})
+    return {"ok": True}
 
 
 @router.post("/applications/{application_id}/withdraw")
@@ -242,6 +337,22 @@ class OpportunityIn(BaseModel):
     team_id: UUID | None = None
     city: str | None = None
     state: str | None = None
+    # instant: o primeiro que aceitar leva (modelo Uber, padrão). review: recebe candidaturas e a empresa escolhe.
+    fill_mode: Literal["instant", "review"] = "instant"
+    # orientações do local (onde se apresentar, segurança, uniforme por exigência sanitária): não são ordens
+    site_notes: str | None = Field(None, max_length=1000)
+
+
+WEEKDAYS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
+
+
+async def service_title(conn, area_id: int, work_date: date) -> str:
+    """Título de vaga gerada a partir da escala: o serviço e o dia, nunca o nome da equipe de CLTs.
+
+    A vaga é uma demanda pontual, não a ocupação de um posto da equipe (docs/modelo-intermediacao.md, 4.3).
+    """
+    area = await conn.fetchval("select name from professionals.areas where id = $1", area_id)
+    return f"{area or 'Diária'} · {WEEKDAYS[work_date.weekday()]} {work_date.strftime('%d/%m')}"
 
 
 async def create_opportunity(conn, tenant_id: UUID, body: OpportunityIn, user_id: str,
@@ -263,10 +374,13 @@ async def create_opportunity(conn, tenant_id: UUID, body: OpportunityIn, user_id
         loc = await conn.fetchval("select platform.city_location($1, $2)", city, state)
     return await conn.fetchval(
         """insert into marketplace.opportunities (tenant_id, branch_id, team_id, area_id, title, description, work_date,
-             start_time, end_time, slots, daily_rate, city, state, location, source, schedule_version_id, created_by)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::uuid) returning id""",
+             start_time, end_time, slots, daily_rate, city, state, location, source, schedule_version_id, created_by,
+             fill_mode, site_notes)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::uuid, $18, $19)
+           returning id""",
         tenant_id, body.branch_id, body.team_id, body.area_id, body.title, body.description, body.work_date,
-        body.start_time, body.end_time, body.slots, body.daily_rate, city, state, loc, source, version_id, user_id)
+        body.start_time, body.end_time, body.slots, body.daily_rate, city, state, loc, source, version_id, user_id,
+        body.fill_mode, body.site_notes)
 
 
 @router.get("/tenants/{tenant_id}/opportunities")
@@ -289,10 +403,13 @@ async def post_opportunity(tenant_id: UUID, body: OpportunityIn, claims: dict = 
         await _staff_with_plan(conn, tenant_id)
         oid = await create_opportunity(conn, tenant_id, body, claims["sub"])
         n = await conn.fetchval("select count(*) from matching.candidates($1, 500)", oid)
-        top = await conn.fetch("select professional_id from matching.candidates($1, $2)", oid, NEW_JOB_PUSH_LIMIT)
+        top = [] if body.fill_mode == "instant" else await conn.fetch(
+            "select professional_id from matching.candidates($1, $2)", oid, NEW_JOB_PUSH_LIMIT)
         company = await conn.fetchval(
             """select coalesce((select trade_name from organization.companies where tenant_id = $1 order by created_at
                                 limit 1), (select name from platform.tenants where id = $1))""", tenant_id)
+    if body.fill_mode == "instant":
+        return {"id": str(oid), "compatible_professionals": n, "notified": await waves.start(oid)}
     await inbox.add([r["professional_id"] for r in top], kind="opportunity_new", tenant_id=tenant_id, path="/",
                     title=f"Vaga perto de você: {body.title}",
                     body=f"{company} · {body.work_date.strftime('%d/%m')} das {body.start_time.strftime('%H:%M')} às "
@@ -362,20 +479,26 @@ async def decide(tenant_id: UUID, application_id: UUID, body: DecisionIn, claims
             raise HTTPException(status.HTTP_409_CONFLICT, "Todas as vagas já foram preenchidas")
         await conn.execute("update marketplace.applications set status = 'accepted', decided_at = now() where id = $1",
                            application_id)
-        eid = await conn.fetchval(
-            """insert into engagements.engagements (tenant_id, opportunity_id, application_id, professional_id, agreed_rate)
-               values ($1, $2, $3, $4, $5) returning id""",
-            tenant_id, a["opportunity_id"], application_id, a["professional_id"], a["daily_rate"])
+        try:
+            async with conn.transaction():
+                eid = await conn.fetchval(
+                    """insert into engagements.engagements (tenant_id, opportunity_id, application_id, professional_id,
+                         agreed_rate) values ($1, $2, $3, $4, $5) returning id""",
+                    tenant_id, a["opportunity_id"], application_id, a["professional_id"], a["daily_rate"])
+        except asyncpg.CheckViolationError as exc:
+            # conflito de horário ou limite de recorrência com a empresa
+            raise HTTPException(status.HTTP_409_CONFLICT, _db_error(exc)) from exc
         if hired + 1 >= a["slots"]:
             await conn.execute("update marketplace.opportunities set status = 'filled' where id = $1", a["opportunity_id"])
-        o = await conn.fetchrow("select title, work_date, start_time, city from marketplace.opportunities where id = $1",
-                                a["opportunity_id"])
+        o = await conn.fetchrow("select title, work_date, start_time, city, team_id, branch_id "
+                                "from marketplace.opportunities where id = $1", a["opportunity_id"])
     async with system_tx() as c:
         from ..notify import notify_user
         await notify_user(c, a["professional_id"], template="engagement_confirmed", tenant_id=tenant_id, path="/",
                           subject=f"Você foi escolhido: {o['title']}", cta="Ver o trabalho", mandatory=False,
                           body=f"Trabalho confirmado para {o['work_date'].strftime('%d/%m')} às "
                                f"{o['start_time'].strftime('%H:%M')} em {o['city']}. O endereço completo está no app.")
+        await recurrence_notice(c, str(a["professional_id"]), tenant_id, o["work_date"], o["team_id"], o["branch_id"])
     return {"ok": True, "engagement_id": str(eid)}
 
 
@@ -395,7 +518,7 @@ async def engagement_action(tenant_id: UUID, engagement_id: UUID, body: Engageme
         g = await conn.fetchrow("select * from engagements.engagements where tenant_id = $1 and id = $2",
                                 tenant_id, engagement_id)
         if g is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Contratação não encontrada")
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Trabalho não encontrado")
         if body.action == "review":
             if g["status"] != "completed" or not body.rating:
                 raise HTTPException(status.HTTP_409_CONFLICT, "Avalie depois de concluir, com nota de 1 a 5")
@@ -469,11 +592,14 @@ async def opportunities_from_gaps(tenant_id: UUID, version_id: UUID, body: GapsI
                 continue
             if date.fromisoformat(day["date"]) < date.today():
                 continue
+            wd = date.fromisoformat(day["date"])
             oid = await create_opportunity(conn, tenant_id, OpportunityIn(
-                title=f"Cobertura · {grid['version']['team_name']}", area_id=area,
-                description="Vaga aberta para cobrir a escala da equipe.",
-                work_date=date.fromisoformat(day["date"]), start_time=time.fromisoformat(shift["start"]),
+                title=await service_title(conn, area, wd), area_id=area,
+                description="Demanda pontual de atendimento neste dia.",
+                work_date=wd, start_time=time.fromisoformat(shift["start"]),
                 end_time=time.fromisoformat(shift["end"]), slots=day["deficit"], daily_rate=rate,
                 branch_id=branch, team_id=team_id), claims["sub"], "coverage_gap", version_id)
             created.append({"id": str(oid), "date": day["date"], "slots": day["deficit"]})
+    for c in created:
+        c["notified"] = await waves.start(c["id"])
     return {"created": created}

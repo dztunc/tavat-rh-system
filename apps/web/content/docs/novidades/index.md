@@ -7,6 +7,21 @@ updated: 2026-12-20
 owner: time de Produto
 ---
 
+## 20/12 · Marketplace · Regras de intermediação
+
+- Limite de trabalhos do mesmo profissional com a mesma empresa: 8 por mês e 3 semanas seguidas. A empresa recebe um
+  aviso quando alguém chega perto.
+- Diária mínima no perfil do profissional, com a opção de não ver vagas abaixo dela.
+- Campo **Orientações do local** na vaga, e vagas da escala com o título do serviço e do dia.
+- Termos de uso 2.0 (o marketplace como intermediação). Todos aceitam de novo no próximo acesso.
+- Nova página: [Regras do marketplace](/docs/marketplace/regras).
+
+## 20/12 · Marketplace · Aceite imediato
+
+Quem aceitar primeiro leva a vaga. Ela vai primeiro aos 10 profissionais mais bem avaliados (2 minutos de
+exclusividade), depois a todos os compatíveis e, aos 10 minutos, ao feed. O profissional pode desfazer em até 5
+minutos, e ninguém pega dois trabalhos no mesmo horário. Veja [Abrir vagas](/docs/marketplace/abrir-vagas#como-preencher).
+
 ## 20/12 · Todos · Sino de avisos e notificações no celular
 
 Avisos no app (sino) e no celular, sem instalar nada: vaga nova perto de você, candidatura, escolha, cancelamento,

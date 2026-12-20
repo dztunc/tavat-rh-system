@@ -19,7 +19,7 @@ from ..billing import entitlements, require_plan
 from ..db import user_tx
 from ..scheduling.engine import EmployeeInput, Rules
 from ..scheduling.planner import PlanParams, RoleInput, dbwd, plan
-from .marketplace import OpportunityIn, create_opportunity
+from .marketplace import OpportunityIn, create_opportunity, service_title
 from .scheduling import month_bounds
 
 router = APIRouter(tags=["planner"])
@@ -304,9 +304,9 @@ async def apply_plan(tenant_id: UUID, plan_id: UUID, body: ApplyIn, claims: dict
             if v.date < date.today():
                 raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Não é possível abrir vaga em data passada")
             oid = await create_opportunity(conn, tenant_id, OpportunityIn(
-                title=f"{roles[key]['name']} · cobertura 5x2", area_id=area, work_date=v.date,
+                title=await service_title(conn, area, v.date), area_id=area, work_date=v.date,
                 start_time=shift_start, end_time=shift_end, slots=v.slots, daily_rate=rate, branch_id=branch,
-                team_id=v.team_id, description="Vaga aberta a partir do planejamento da escala 5x2."),
+                team_id=v.team_id, description="Demanda pontual de atendimento neste dia."),
                 claims["sub"], "coverage_gap", version_of[key])
             opportunities.append({"id": str(oid), "team": roles[key]["name"], "date": v.date.isoformat(), "slots": v.slots})
         await conn.execute("update scheduling.plans set status = 'applied', applied_at = now() where id = $1", plan_id)

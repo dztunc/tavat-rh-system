@@ -5,7 +5,7 @@ order: 1
 audience: Administradores, RH e gerentes
 plan: Todos os planos
 status: disponivel
-updated: 2026-12-19
+updated: 2026-12-20
 owner: time de Marketplace
 ---
 
@@ -14,7 +14,8 @@ owner: time de Marketplace
 | Campo | Regra |
 |---|---|
 | Título | 3 a 120 caracteres |
-| Descrição | até 2.000 caracteres |
+| O que precisa ser feito | opcional, descreve o serviço |
+| Orientações do local | opcional, até 1.000 caracteres: onde se apresentar, regras de segurança, uniforme por exigência sanitária |
 | Área | uma das 12 áreas (ex.: Vendas e varejo, Atendimento e recepção) |
 | Data | hoje ou depois |
 | Início e fim | horário do dia |
@@ -27,7 +28,8 @@ owner: time de Marketplace
 
 Na escala, **Abrir vagas para as lacunas** cria **uma vaga por dia futuro com déficit**:
 
-- título "Cobertura · {equipe}";
+- título com o serviço e o dia, por exemplo "Vendas e varejo · sábado 06/03" (nunca o nome da equipe: a vaga é uma
+  demanda pontual, não um posto da equipe);
 - número de pessoas igual ao que falta;
 - horário do turno padrão (ou 09:00 às 18:00);
 - área e diária das [regras da equipe](/docs/rh/regras) (ou informadas na hora).
@@ -35,6 +37,22 @@ Na escala, **Abrir vagas para as lacunas** cria **uma vaga por dia futuro com d�
 Sem área e diária, a Tavat pede: "Defina a área e o valor da diária (nas regras da equipe ou aqui)".
 
 O [Planejamento 5x2](/docs/rh/planejamento-5x2) também abre vagas ao aplicar um cenário.
+
+A vaga descreve o serviço e o local. Ela não leva metas, pausas impostas nem a quem a pessoa se reporta: o profissional
+é autônomo. Veja as [regras do marketplace](/docs/marketplace/regras), inclusive o limite de trabalhos do mesmo
+profissional com a sua empresa.
+
+## Como preencher
+
+Ao abrir a vaga, escolha:
+
+| Modo | Como funciona | Quando usar |
+|---|---|---|
+| **Aceite imediato** (padrão) | A vaga vai primeiro aos 10 profissionais mais bem avaliados, com 2 minutos de exclusividade. Aos 2 minutos, vai a todos os compatíveis. Aos 10 minutos, fica aberta no feed. Quem aceitar primeiro leva. | Quase sempre. Costuma preencher em minutos. |
+| **Escolher entre candidatos** | Os profissionais se candidatam e você escolhe. | Vagas em que você quer conhecer a pessoa antes. |
+
+Você recebe um aviso quando alguém aceita. O profissional pode desistir nos primeiros 5 minutos: aí a vaga volta a
+ficar aberta sozinha, e você também recebe o aviso. Vagas criadas a partir das lacunas da escala usam o aceite imediato.
 
 ## Quem vê a sua vaga
 

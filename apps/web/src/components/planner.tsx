@@ -224,9 +224,9 @@ function RoleGrid({ role, scen }: { role: Role; scen: "simple" | "rotation" | "c
     <>
       <p className="muted small" style={{ margin: "10px 0" }}>
         {covered
-          ? `${role.scenarios.covered.vacancy_shifts} turnos sem cobertura (${role.scenarios.covered.vacancy_hours} h). Abaixo, quanto custa fechá-los com a equipe.`
+          ? `${role.scenarios.covered.vacancy_shifts} turnos sem cobertura (${role.scenarios.covered.vacancy_hours.toLocaleString("pt-BR")} h). Abaixo, quanto custa fechá-los com a equipe.`
           : s.gap_shifts
-            ? `${s.gap_shifts} turnos pendentes (${s.gap_hours} h), ${s.gap_shifts_per_week} por semana: ${byWd.map(([d, n]) => `${d} ${n}`).join(" · ")}.`
+            ? `${s.gap_shifts} turnos pendentes (${s.gap_hours.toLocaleString("pt-BR")} h), ${s.gap_shifts_per_week} por semana: ${byWd.map(([d, n]) => `${d} ${n}`).join(" · ")}.`
             : "Atendimento completo, sem pendências."}
       </p>
       {covered && <ClosingTable c={role.scenarios.closing} />}

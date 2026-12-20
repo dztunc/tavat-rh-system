@@ -142,10 +142,20 @@ async def test_usuarios_da_empresa(client, h):
         assert all(m["tenant_id"] != TENANT_A for m in me["memberships"])
         async with db.system_tx() as conn:
             await conn.execute("delete from identity.memberships where id = $1::uuid", mid)
-        # O único admin não pode se rebaixar.
-        own = next(m for m in lst["items"] if m["role"] == "tenant_admin")
-        r = await client.patch(f"/tenants/{TENANT_A}/members/{own['membership_id']}", headers=h("rh_a"), json={"role": "hr"})
-        assert r.status_code == 409
+        # O único admin não pode se rebaixar (os outros admins da empresa ficam como RH só durante a checagem).
+        own = next(m for m in lst["items"] if m["user_id"] == "a0000000-0000-0000-0000-00000000000a")
+        async with db.system_tx() as conn:
+            others = await conn.fetch(
+                """update identity.memberships set role = 'hr' where tenant_id = $1::uuid and role = 'tenant_admin'
+                   and id <> $2::uuid returning id""", TENANT_A, own["membership_id"])
+        try:
+            r = await client.patch(f"/tenants/{TENANT_A}/members/{own['membership_id']}", headers=h("rh_a"),
+                                   json={"role": "hr"})
+            assert r.status_code == 409
+        finally:
+            async with db.system_tx() as conn:
+                await conn.execute("update identity.memberships set role = 'tenant_admin' where id = any($1::uuid[])",
+                                   [o["id"] for o in others])
 
 
 # ------------------------------------------------------------ termos com versão

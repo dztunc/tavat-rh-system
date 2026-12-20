@@ -28,6 +28,7 @@ os.environ["APP_ENV"] = "development"
 os.environ["RATE_LIMIT"] = "false"
 os.environ["STAFF_REQUIRE_2FA"] = "false"   # o teste de 2 etapas liga na hora
 os.environ["ASAAS_API_KEY"] = ""            # cobrança sempre simulada nos testes
+os.environ["CNPJ_LOOKUP"] = "simulated"      # sem chamar a Receita nos testes
 
 from app import db  # noqa: E402
 from app.main import app  # noqa: E402

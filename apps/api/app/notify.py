@@ -94,6 +94,20 @@ async def notify_admins(conn, tenant_id, *, template: str, subject: str, body: s
     return len(rows)
 
 
+async def notify_user(conn, user_id, *, template: str, subject: str, body: str, cta: str, path: str,
+                      tenant_id=None) -> bool:
+    """Aviso por e-mail para uma pessoa (profissional, por exemplo). Sem e-mail cadastrado, não envia."""
+    s = get_settings()
+    p = await conn.fetchrow("select full_name, email from identity.user_profiles where user_id = $1::uuid", str(user_id))
+    if not p or not p["email"]:
+        return False
+    await queue_message(conn, channel="email" if s.resend_api_key else "simulated", to=p["email"], template=template,
+                        params={"name": (p["full_name"] or "").split(" ")[0], "subject": subject, "body": body,
+                                "cta": cta, "link": f"{s.app_url}{path}"},
+                        user_id=user_id, tenant_id=tenant_id)
+    return True
+
+
 def render_email(template: str, params: dict, secret: str | None) -> tuple[str, str, str]:
     """(assunto, texto, html) de um e-mail: códigos (code_*) ou avisos (assunto, texto e um botão)."""
     s = get_settings()

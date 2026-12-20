@@ -7,10 +7,12 @@ import { api } from "@/lib/api";
 import { TwoFactorPanel } from "./account";
 import { Icon, initials, Kpi, PageHead, Panel, Shell, type NavGroup } from "./shell";
 import { Alert, brl, errMsg, fmtDate, Modal, useApi } from "./ui";
+import { AdminDocTypes, AdminVerification } from "./verification";
 
 type Overview = { tenants: number; active_tenants: number; employees: number; professionals: number;
   active_professionals: number; pending_signups: number; open_opportunities: number; engagements_30d: number;
-  gmv_30d: number; commission_30d: number; mrr_estimate: number };
+  gmv_30d: number; commission_30d: number; mrr_estimate: number;
+  pending_verifications?: number };
 type TenantRow = { tenant_id: string; name: string; slug: string; status: string; created_at: string; companies: number;
   employees: number; users: number; plan: string | null; plan_name: string | null; subscription_status: string | null;
   seats: number | null; max_employees: number | null; ends_at: string | null;
@@ -46,7 +48,8 @@ const SUB: Record<string, [string, string]> = {
 /** Backoffice da equipe Tavat: empresas, assinaturas, cadastros e profissionais. Sem dados de colaboradores. */
 export const ADMIN_PAGES: Record<string, string> = {
   "visao-geral": "Visão geral", empresas: "Empresas", cadastros: "Cadastros", planos: "Planos",
-  demonstracoes: "Demonstrações e POCs", profissionais: "Profissionais", vagas: "Vagas", equipe: "Equipe Tavat",
+  demonstracoes: "Demonstrações e POCs", profissionais: "Profissionais", vagas: "Vagas", verificacao: "Verificação",
+  "tipos-documento": "Tipos de documento", equipe: "Equipe Tavat",
   atividade: "Atividade", pedidos: "Pedidos e documentação", faturas: "Faturas", termos: "Termos e privacidade",
   seguranca: "Segurança",
 };
@@ -77,7 +80,10 @@ export function AdminApp({ page, role, userName, spaces, spaceKey, onSpace, onLo
       ...(can("billing.view") ? [{ href: "/admin/faturas", label: "Faturas", icon: "cash" as const }] : [])] },
     { label: "MARKETPLACE", items: [
       { href: "/admin/profissionais", label: "Profissionais", icon: "user" },
-      { href: "/admin/vagas", label: "Vagas", icon: "brief", badge: ov.data?.open_opportunities }] },
+      { href: "/admin/vagas", label: "Vagas", icon: "brief", badge: ov.data?.open_opportunities },
+      ...(can("verification.review") ? [
+        { href: "/admin/verificacao", label: "Verificação", icon: "inbox" as const, badge: ov.data?.pending_verifications },
+        { href: "/admin/tipos-documento", label: "Tipos de documento", icon: "log" as const }] : [])] },
     { label: "SISTEMA", items: [
       { href: "/admin/equipe", label: "Equipe Tavat", icon: "team" },
       { href: "/admin/atividade", label: "Atividade", icon: "log" },
@@ -103,6 +109,8 @@ export function AdminApp({ page, role, userName, spaces, spaceKey, onSpace, onLo
       {slug === "atividade" && <AdminActivityPage />}
       {slug === "pedidos" && <AdminRequests role={role} />}
       {slug === "faturas" && <AdminInvoices />}
+      {slug === "verificacao" && <AdminVerification />}
+      {slug === "tipos-documento" && <AdminDocTypes canEdit={can("verification.types")} />}
       {slug === "termos" && <AdminLegal />}
       {slug === "seguranca" && <><PageHead eyebrow="SISTEMA" title="Segurança" desc="Sua verificação em duas etapas." /><Panel title="Verificação em duas etapas"><TwoFactorPanel /></Panel></>}
     </Shell>

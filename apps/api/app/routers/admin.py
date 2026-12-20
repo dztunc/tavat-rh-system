@@ -56,7 +56,11 @@ async def admin_me(claims: dict = Depends(current_claims)):
 async def overview(claims: dict = Depends(current_claims)):
     async with user_tx(claims) as conn:
         await _require(conn)
-        return _plain([await conn.fetchrow("select * from platform.admin_overview()")])[0]
+        out = _plain([await conn.fetchrow("select * from platform.admin_overview()")])[0]
+    async with system_tx() as conn:   # a fila de verificação não é lida com o login (sem política de RLS)
+        out["pending_verifications"] = await conn.fetchval(
+            "select count(*)::int from verification.cases where status = 'pending'")
+    return out
 
 
 @router.get("/plans")

@@ -7,6 +7,12 @@ updated: 2026-12-20
 owner: time de Produto
 ---
 
+## 20/12 · Marketplace · Verificação de empresas e profissionais
+
+Empresas consultam o CNPJ na Receita, confirmam o vínculo com o quadro de sócios e enviam os documentos. Profissionais
+enviam documento com foto, selfie pela câmera e comprovante de endereço. A Tavat analisa em até 1 dia útil. Só empresas
+verificadas publicam vagas, e só profissionais verificados se candidatam. Veja [Verificação](/docs/marketplace/verificacao).
+
 ## 20/12 · Conta · Esqueci a senha, verificação em duas etapas e termos
 
 "Esqueci a senha" manda um código por WhatsApp ou e-mail. Verificação em duas etapas com aplicativo autenticador,

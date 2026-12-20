@@ -203,9 +203,60 @@ async def daily_billing_notices(ctx: dict) -> dict:
     return sent
 
 
+async def daily_verification(ctx: dict) -> dict:
+    """Todo dia: vence documentos com validade passada (o caso volta para "documento vencido" e a empresa ou o
+    profissional é avisado) e apaga do Storage as imagens fora do prazo de retenção. O resultado da análise fica."""
+    from . import kyc
+    from .notify import notify_admins, notify_user
+    s = get_settings()
+    conn = await asyncpg.connect(s.database_url, statement_cache_size=0)
+    await conn.set_type_codec("jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
+    out = {"expired_docs": 0, "expired_cases": 0, "purged": 0}
+    try:
+        async with conn.transaction():
+            out["expired_docs"] = len(await conn.fetch(
+                """update verification.documents set status = 'expired'
+                   where status = 'approved' and expires_at < current_date returning id"""))
+            cases = await conn.fetch(
+                """update verification.cases c set status = 'expired', updated_at = now(),
+                     decision_note = 'Documento obrigatório venceu'
+                   where c.status = 'verified' and exists (
+                     select 1 from verification.documents d join verification.document_types t on t.id = d.type_id
+                     where d.case_id = c.id and d.status = 'expired' and t.required)
+                   returning c.subject, c.tenant_id, c.user_id""")
+            out["expired_cases"] = len(cases)
+            for c in cases:
+                kw = dict(template="verification_expired", subject="Documento vencido na verificação",
+                          body="Um documento da sua verificação na Tavat venceu. Envie a versão atual para continuar "
+                               "usando o marketplace.", cta="Atualizar documento", path="/verificacao")
+                if c["subject"] == "company":
+                    await notify_admins(conn, c["tenant_id"], **kw)
+                else:
+                    await notify_user(conn, c["user_id"], **kw)
+        # Retenção: casos decididos há mais de N dias e versões trocadas há mais de 30 dias.
+        rows = await conn.fetch(
+            """select d.id, d.storage_path from verification.documents d join verification.cases c on c.id = d.case_id
+               where d.storage_path is not null and (
+                 (c.status in ('verified', 'rejected', 'suspended', 'expired')
+                  and c.decided_at < now() - make_interval(days => $1) and d.decided_at is not null)
+                 or (d.status = 'replaced' and d.uploaded_at < now() - interval '30 days'))
+               limit 500""", s.verification_retention_days)
+        if rows:
+            await kyc.delete_files([r["storage_path"] for r in rows])
+            await conn.execute(
+                "update verification.documents set storage_path = null, purged_at = now() where id = any($1::uuid[])",
+                [r["id"] for r in rows])
+            out["purged"] = len(rows)
+    finally:
+        await conn.close()
+    log.info("verificação diária: %s", out)
+    return out
+
+
 class WorkerSettings:
-    functions = [ping, clickup_create_task, send_notification, daily_billing_notices]
-    cron_jobs = [cron(daily_billing_notices, hour={12}, minute={0}, run_at_startup=False)]   # 12h UTC = 9h em Brasília
+    functions = [ping, clickup_create_task, send_notification, daily_billing_notices, daily_verification]
+    cron_jobs = [cron(daily_billing_notices, hour={12}, minute={0}, run_at_startup=False),   # 12h UTC = 9h em Brasília
+                 cron(daily_verification, hour={6}, minute={0}, run_at_startup=False)]
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
     max_jobs = 10
     max_tries = 5

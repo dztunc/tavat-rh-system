@@ -24,6 +24,8 @@ PERMISSIONS: dict[str, tuple[str, ...]] = {
     "professionals.manage": ("owner", "cs", "verification"),
     "requests.manage": ("owner", "it", "cs"),
     "billing.view": ("owner", "finance", "account_manager"),
+    "verification.review": ("owner", "verification", "cs"),
+    "verification.types": ("owner", "verification"),
     "legal.publish": ("owner",),
 }
 

@@ -200,3 +200,11 @@ select '10000000-0000-0000-0000-000000000001', t.id, w,
        case when w = 0 then 0 else (select count(*) from workforce.employees e where e.team_id = t.id) end
 from organization.teams t cross join generate_series(0, 6) w
 where t.department_id = '14000000-0000-0000-0000-000000000002';
+
+-- Verificação (fase 2): as empresas de exemplo e a profissional de teste já começam verificadas,
+-- para o marketplace funcionar na demonstração. Contas novas começam como "não verificado".
+insert into verification.cases (subject, tenant_id, status, submitted_at, decided_at, decision_note) values
+  ('company', '10000000-0000-0000-0000-000000000001', 'verified', now(), now(), 'Dados de exemplo'),
+  ('company', '20000000-0000-0000-0000-000000000002', 'verified', now(), now(), 'Dados de exemplo');
+insert into verification.cases (subject, user_id, status, submitted_at, decided_at, decision_note) values
+  ('professional', 'c0000000-0000-0000-0000-00000000000a', 'verified', now(), now(), 'Dados de exemplo');

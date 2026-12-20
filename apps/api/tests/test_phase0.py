@@ -43,20 +43,34 @@ async def test_empresa_suspensa_perde_acesso_e_volta(client, h):
     assert r.status_code == 200 and r.json()["total"] > 0
 
 
-async def test_plano_vencido_nao_publica_vaga(client, h):
+async def test_plano_de_escala_vencido_nao_bloqueia_o_marketplace(client, h):
+    """Mudou com a prioridade 4 do estudo escala × marketplace: o marketplace é outro produto, sem mensalidade.
+    Plano de escala vencido bloqueia a escala, não a vaga aberta à mão (que depende só da ativação do marketplace)."""
+    created = None
     async with db.system_tx() as conn:
         before = await conn.fetchval("select ends_at from billing.subscriptions where tenant_id = $1::uuid", TENANT_B)
         await conn.execute("update billing.subscriptions set ends_at = now() - interval '1 hour' where tenant_id = $1::uuid",
                            TENANT_B)
     try:
+        from fastapi import HTTPException
+
+        from app.billing import require_plan
+        async with db.system_tx() as conn:
+            with pytest.raises(HTTPException) as exc:
+                await require_plan(conn, TENANT_B, "escala")
+        assert exc.value.status_code == 402 and "terminou" in exc.value.detail
         body = {"title": "Teste plano vencido", "area_id": 3, "work_date": str(date.today() + timedelta(days=3)),
-                "start_time": "10:00", "end_time": "18:00", "daily_rate": 150}
+                "start_time": "10:00", "end_time": "18:00", "daily_rate": 150, "fill_mode": "review",
+                "city": "Goiânia", "state": "GO"}
         r = await client.post(f"/tenants/{TENANT_B}/opportunities", headers=h("rh_b"), json=body)
-        assert r.status_code == 402, r.text
-        assert "terminou" in r.json()["detail"]
+        assert r.status_code == 201, r.text
+        created = r.json()["id"]
     finally:
         async with db.system_tx() as conn:
             await conn.execute("update billing.subscriptions set ends_at = $2 where tenant_id = $1::uuid", TENANT_B, before)
+            if created:
+                await conn.execute("delete from notification.inbox where data ->> 'opportunity_id' = $1", created)
+                await conn.execute("delete from marketplace.opportunities where id = $1::uuid", created)
 
 
 async def test_login_tem_limite_por_cpf(client, monkeypatch):

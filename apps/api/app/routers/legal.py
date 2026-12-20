@@ -12,7 +12,8 @@ from ..db import pool, system_tx, user_tx
 from ..ratelimit import client_ip
 
 router = APIRouter(tags=["legal"])
-Kind = Literal["terms", "privacy"]
+Kind = Literal["terms", "privacy", "marketplace"]
+LOGIN_KINDS = ("terms", "privacy")   # aceitos no login; os do marketplace são aceitos pelo admin, na ativação
 
 
 @router.get("/legal/{kind}")
@@ -30,9 +31,10 @@ async def current_document(kind: Kind) -> dict:
 async def pending_for(conn, user_id: str) -> list[dict]:
     rows = await conn.fetch(
         """select c.id, c.kind, c.version, c.title, c.summary from platform.legal_current c
-           where not exists (select 1 from identity.legal_acceptances a
+           where c.kind = any($2::text[])
+             and not exists (select 1 from identity.legal_acceptances a
                              where a.user_id = $1::uuid and a.document_id = c.id)
-           order by c.kind desc""", user_id)
+           order by c.kind desc""", user_id, list(LOGIN_KINDS))
     return [dict(r) for r in rows]
 
 
@@ -43,8 +45,8 @@ class AcceptIn(BaseModel):
 @router.post("/me/legal/accept")
 async def accept(body: AcceptIn, request: Request, claims: dict = Depends(current_claims)) -> dict:
     async with system_tx() as conn:
-        ok = await conn.fetchval("select count(*) from platform.legal_current where id = any($1::uuid[])",
-                                 [str(d) for d in body.document_ids])
+        ok = await conn.fetchval("select count(*) from platform.legal_current where id = any($1::uuid[]) "
+                                 "and kind = any($2::text[])", [str(d) for d in body.document_ids], list(LOGIN_KINDS))
         if ok != len(body.document_ids):
             raise HTTPException(status.HTTP_409_CONFLICT, "Há uma versão mais nova dos termos. Recarregue a página.")
         await conn.execute(

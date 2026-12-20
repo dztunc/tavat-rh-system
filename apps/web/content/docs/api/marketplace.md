@@ -3,7 +3,7 @@ title: Marketplace pela API
 description: Abrir vagas, decidir candidaturas e acompanhar trabalhos pela API.
 order: 3
 audience: Desenvolvedores e integradores
-plan: Todos os planos
+plan: Marketplace ativado (sem mensalidade)
 status: disponivel
 updated: 2026-12-19
 owner: time de Marketplace

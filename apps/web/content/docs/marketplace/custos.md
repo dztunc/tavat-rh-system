@@ -3,7 +3,7 @@ title: Custos e comissão
 description: Quanto custa cobrir uma lacuna com o marketplace e como os 15% da Tavat entram na conta.
 order: 3
 audience: Empresas
-plan: Todos os planos
+plan: Marketplace ativado (sem mensalidade)
 status: parcial
 updated: 2026-12-19
 owner: time de Marketplace

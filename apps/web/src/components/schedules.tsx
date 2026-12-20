@@ -126,6 +126,8 @@ const NEXT: Record<Cell["kind"], Cell["kind"]> = { work: "off", off: "work", abs
 function VersionView({ tenantId, versionId, onChanged }:
   { tenantId: string; versionId: string; onChanged: (newId?: string) => void }) {
   const g = useApi<Grid>(`/tenants/${tenantId}/versions/${versionId}`);
+  // Sem o marketplace ativado, a escala não mostra nenhuma chamada para ele (produtos separados).
+  const mk = useApi<{ active: boolean }>(`/tenants/${tenantId}/marketplace`);
   const [msg, setMsg] = useState<{ kind: "err" | "ok"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [peaks, setPeaks] = useState(false);
@@ -186,7 +188,7 @@ function VersionView({ tenantId, versionId, onChanged }:
         {draft && <button className="btn ghost" onClick={discard} disabled={busy}>Descartar</button>}
         {!draft && <button className="btn ghost" onClick={duplicate} disabled={busy}>Criar nova versão</button>}
         <button className="btn ghost" onClick={() => setPeaks(true)} disabled={busy}>Dias de pico</button>
-        {deficit > 0 && <button className="btn ghost" onClick={gaps} disabled={busy}>Levar lacunas ao marketplace</button>}
+        {deficit > 0 && mk.data?.active && <button className="btn ghost" onClick={gaps} disabled={busy}>Levar lacunas ao marketplace</button>}
       </div>
       <p className="muted small">
         {grid.version.notes ? `${grid.version.notes} · ` : ""}
@@ -253,7 +255,7 @@ function VersionView({ tenantId, versionId, onChanged }:
         </table>
       </div>
       <p className="legend small muted"><span className="cell work">T</span> trabalho <span className="cell off">F</span> folga <span className="cell absence">A</span> férias/afastamento
-        {deficit > 0 && <> · Lacuna: <b>I</b> imprevista, <b>P</b> pico, <b>E</b> estrutural (vai ao marketplace por no máximo 3 semanas seguidas no mesmo dia da semana)</>}
+        {deficit > 0 && <> · Lacuna: <b>I</b> imprevista, <b>P</b> pico, <b>E</b> estrutural{mk.data?.active ? " (vai ao marketplace por no máximo 3 semanas seguidas no mesmo dia da semana)" : ""}</>}
         {grid.days.some((d) => d.peak) && <> · ▲ dia de pico</>}</p>
       {peaks && <PeakDays tenantId={tenantId} teamId={grid.version.team_id} start={grid.version.period_start}
         end={grid.version.period_end} onClose={() => { setPeaks(false); g.reload(); }} />}

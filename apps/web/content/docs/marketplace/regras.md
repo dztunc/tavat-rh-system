@@ -3,7 +3,7 @@ title: Regras do marketplace
 description: Quem recebe cada vaga primeiro, o que não conta contra o profissional e os limites que mantêm o trabalho eventual.
 order: 2
 audience: Empresas e profissionais
-plan: Todos os planos
+plan: Marketplace ativado (sem mensalidade)
 status: disponivel
 updated: 2026-12-20
 owner: time de Marketplace

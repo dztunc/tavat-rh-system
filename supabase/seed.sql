@@ -123,6 +123,11 @@ insert into professionals.payout_profiles (user_id, birth_date, postal_code, str
 values ('c0000000-0000-0000-0000-00000000000a', '1994-05-12', '74000000', 'Avenida Goiás', '100', 'Setor Central',
         'Goiânia', 'GO', 2500, 'cpf', now());
 
+-- As duas empresas de exemplo já têm o marketplace ativado (termos do marketplace 1.0).
+insert into marketplace.activations (tenant_id, document_id)
+select t, (select id from platform.legal_documents where kind = 'marketplace' order by published_at desc limit 1)
+from unnest(array['10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000002']::uuid[]) t;
+
 -- Uma vaga aberta do Tenant A (aparece no feed da Paula) e uma do Tenant B (bloqueada para ela: é o empregador)
 insert into organization.branches (id, tenant_id, company_id, name, city, state, location) values
   ('23000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000002', '22000000-0000-0000-0000-000000000001',

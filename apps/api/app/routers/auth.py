@@ -277,7 +277,8 @@ async def activate(body: ActivateIn) -> dict:
                 # Aceitou os termos no cadastro: registra as versões vigentes.
                 await conn.execute(
                     """insert into identity.legal_acceptances (user_id, document_id)
-                       select $1, id from platform.legal_current on conflict do nothing""", user_id)
+                       select $1, id from platform.legal_current where kind in ('terms', 'privacy')
+                       on conflict do nothing""", user_id)
             await conn.execute("update identity.activation_codes set used_at = now() where id = $1", row["id"])
 
     if not ok:

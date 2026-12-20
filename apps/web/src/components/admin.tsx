@@ -38,8 +38,9 @@ type Plan = { id: string; name: string; kind: PlanKind; description: string | nu
 const KIND: Record<PlanKind, [string, string]> = {
   trial: ["Demonstração", "warn"], poc: ["POC", "acc"], paid: ["Pago", "ok"], enterprise: ["Sob consulta", ""],
 };
+// O marketplace não entra aqui: é outro produto, ativado pela empresa à parte (sem mensalidade).
 const FEATURES: [string, string][] = [["escala", "Escala 5x2 automática"], ["planejamento", "Planejamento de cenários"],
-  ["marketplace", "Marketplace de vagas"], ["assistente_ia", "Assistente com IA"], ["relatorios", "Relatórios"],
+  ["assistente_ia", "Assistente com IA"], ["relatorios", "Relatórios"],
   ["api", "API"], ["sso", "SSO"]];
 const duration = (h: number | null) => (h == null ? null : h % 24 === 0 ? `${h / 24} dia${h === 24 ? "" : "s"}` : `${h} h`);
 
@@ -555,26 +556,32 @@ function AdminInvoices() {
   );
 }
 
-type LegalDoc = { id: string; kind: "terms" | "privacy"; version: string; title: string; summary: string | null;
+type LegalDoc = { id: string; kind: LegalKind; version: string; title: string; summary: string | null;
   published_at: string | null; acceptances: number };
+
+type LegalKind = "terms" | "privacy" | "marketplace";
+const LEGAL_TITLE: Record<LegalKind, string> = { terms: "Termos de uso", privacy: "Política de privacidade",
+  marketplace: "Termos do marketplace para empresas" };
 
 function AdminLegal() {
   const can = useCan();
   const docs = useApi<LegalDoc[]>("/admin/legal");
-  const [form, setForm] = useState<{ kind: "terms" | "privacy"; version: string; title: string; summary: string; body_md: string } | null>(null);
+  const [form, setForm] = useState<{ kind: LegalKind; version: string; title: string; summary: string; body_md: string } | null>(null);
   const [msg, setMsg] = useState<{ kind: "err" | "ok"; text: string } | null>(null);
   async function publish(e: React.FormEvent) {
     e.preventDefault();
-    if (!form || !window.confirm("Publicar? Todos os usuários vão precisar aceitar a versão nova no próximo acesso.")) return;
+    if (!form || !window.confirm(form.kind === "marketplace"
+      ? "Publicar? O admin de cada empresa com o marketplace ativado vai precisar aceitar a versão nova para publicar vagas."
+      : "Publicar? Todos os usuários vão precisar aceitar a versão nova no próximo acesso.")) return;
     try {
       await api("/admin/legal", { method: "POST", body: JSON.stringify(form) });
       setForm(null); docs.reload(); setMsg({ kind: "ok", text: "Versão publicada." });
     } catch (err) { setMsg({ kind: "err", text: errMsg(err) }); }
   }
-  async function startFrom(kind: "terms" | "privacy") {
+  async function startFrom(kind: LegalKind) {
     const cur = await api<{ version: string; title: string; body_md: string }>(`/legal/${kind}`).catch(() => null);
     const next = cur ? cur.version.replace(/(\d+)$/, (n) => String(+n + 1)) : "1.0";
-    setForm({ kind, version: next, title: cur?.title ?? (kind === "terms" ? "Termos de uso" : "Política de privacidade"),
+    setForm({ kind, version: next, title: cur?.title ?? LEGAL_TITLE[kind],
       summary: "", body_md: cur?.body_md ?? "" });
   }
   return (
@@ -582,7 +589,8 @@ function AdminLegal() {
       <PageHead eyebrow="SISTEMA" title="Termos e privacidade" desc="Versões publicadas e quantas pessoas aceitaram cada uma.">
         {can("legal.publish") && <>
           <button className="btn ghost" onClick={() => startFrom("terms")}>Nova versão dos termos</button>
-          <button className="btn ghost" onClick={() => startFrom("privacy")}>Nova versão da privacidade</button></>}
+          <button className="btn ghost" onClick={() => startFrom("privacy")}>Nova versão da privacidade</button>
+          <button className="btn ghost" onClick={() => startFrom("marketplace")}>Nova versão dos termos do marketplace</button></>}
       </PageHead>
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
       <div className="card scroll">
@@ -594,7 +602,7 @@ function AdminLegal() {
               <td>{d.version}</td>
               <td>{d.published_at ? new Date(d.published_at).toLocaleDateString("pt-BR") : "—"}</td>
               <td>{d.acceptances}</td>
-              <td><a className="btn ghost sm" href={d.kind === "terms" ? "/termos" : "/privacidade"} target="_blank" rel="noreferrer">Ver vigente</a></td>
+              <td>{d.kind !== "marketplace" && <a className="btn ghost sm" href={d.kind === "terms" ? "/termos" : "/privacidade"} target="_blank" rel="noreferrer">Ver vigente</a>}</td>
             </tr>))}
           </tbody>
         </table>

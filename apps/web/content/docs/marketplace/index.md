@@ -1,16 +1,32 @@
 ---
 title: Como funciona o marketplace
-description: Tavat Profissionais conecta empresas com lacunas na escala a profissionais da região.
+description: Tavat Profissionais aproxima empresas com uma demanda pontual de profissionais autônomos da região.
 order: 0
 audience: Empresas e profissionais
-plan: Todos os planos
+plan: Marketplace ativado (sem mensalidade)
 status: parcial
-updated: 2026-12-19
+updated: 2026-12-20
 owner: time de Marketplace
 ---
 
-Quando a escala fica abaixo do mínimo num dia, a empresa pode abrir uma **vaga**. Profissionais da região, da área
-certa, veem a vaga e se candidatam. A empresa escolhe, o profissional trabalha e os dois se avaliam.
+Quando a empresa tem uma **demanda pontual** (um imprevisto, um dia de pico), ela pode abrir uma **vaga**.
+Profissionais da região, da área certa, veem a vaga e aceitam ou se candidatam. O profissional trabalha e os dois
+se avaliam.
+
+## Um produto à parte da escala
+
+O marketplace não faz parte dos planos de escala:
+
+- **Não tem mensalidade.** A Tavat cobra uma comissão por trabalho realizado. Veja [Custos e comissão](/docs/marketplace/custos).
+- **É ativado à parte.** Em **Vagas**, o admin da empresa lê os termos do marketplace e ativa, em nome da empresa.
+  A Tavat registra quem aceitou e quando. Para publicar, a empresa também precisa estar
+  [verificada](/docs/marketplace/verificacao).
+- **Funciona sem a escala.** Uma empresa pode usar só o marketplace, abrindo vagas à mão, ou só a escala.
+- **Sem ativar, a escala não fala dele.** O botão **Levar lacunas ao marketplace** e a opção de vaga no
+  planejamento só aparecem com o marketplace ativado.
+- **Dá para desativar** em **Vagas**. Nada novo é publicado; vagas já publicadas seguem até serem concluídas ou
+  canceladas.
+- Quando os termos do marketplace mudam, o admin aceita a versão nova antes de publicar outras vagas.
 
 ```text
 Empresa abre a vaga ──► profissionais compatíveis veem ──► candidaturas

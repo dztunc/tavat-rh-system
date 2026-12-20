@@ -5,7 +5,8 @@ from uuid import UUID
 from fastapi import HTTPException, status
 
 FEATURE_LABEL = {"planejamento": "planejamento de cenários", "assistente_ia": "assistente de escalas com IA",
-                 "escala": "escala automática", "marketplace": "marketplace"}
+                 "escala": "escala automática"}
+# O marketplace não é recurso de plano: é ativado à parte (marketplace.activations).
 
 
 async def entitlements(conn, tenant_id: UUID) -> dict | None:

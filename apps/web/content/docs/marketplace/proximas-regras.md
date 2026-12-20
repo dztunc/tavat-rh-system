@@ -3,7 +3,7 @@ title: O que vem por aí no marketplace
 description: As próximas formas de preencher vagas — convite, leilão e destaque patrocinado — ainda em desenho.
 order: 4
 audience: Empresas e profissionais
-plan: Todos os planos
+plan: Marketplace ativado (sem mensalidade)
 status: planejado
 updated: 2026-12-20
 owner: time de Marketplace

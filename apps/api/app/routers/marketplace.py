@@ -30,10 +30,17 @@ def _rows(rows) -> list[dict]:
     return out
 
 
-async def _staff_with_plan(conn, tenant_id: UUID):
-    """Gastar no marketplace (publicar, escolher profissional) exige plano válido com o recurso marketplace."""
+async def _staff_marketplace(conn, tenant_id: UUID):
+    """Publicar no marketplace exige o marketplace ativado pela empresa (termos próprios aceitos) e a empresa
+    verificada. Não depende da assinatura da escala: são produtos separados (docs/estudo-escala-e-marketplace.md)."""
     await _staff(conn, tenant_id)
-    await require_plan(conn, tenant_id, "marketplace")
+    st = await activation_state(conn, tenant_id)
+    if not st["active"]:
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "O marketplace não está ativado para a sua empresa. O admin da empresa ativa em Vagas.")
+    if st["terms_outdated"]:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "Há uma nova versão dos termos do marketplace. O admin da empresa aceita em Vagas.")
     if not await conn.fetchval("select verification.tenant_verified($1)", tenant_id):
         raise HTTPException(status.HTTP_403_FORBIDDEN,
                             "Sua empresa precisa ser verificada pela Tavat para usar o marketplace. "
@@ -43,6 +50,83 @@ async def _staff_with_plan(conn, tenant_id: UUID):
 async def _staff(conn, tenant_id: UUID):
     if not await conn.fetchval("select marketplace.is_company_staff($1)", tenant_id):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Sem permissão para esta empresa")
+
+
+# ---------------------------------------------------------------- ativação (produto à parte)
+async def activation_state(conn, tenant_id: UUID) -> dict:
+    a = await conn.fetchrow(
+        """select a.activated_at, a.deactivated_at, d.version as accepted_version,
+                  (select full_name from identity.user_profiles u where u.user_id = a.activated_by) as activated_by
+           from marketplace.activations a join platform.legal_documents d on d.id = a.document_id
+           where a.tenant_id = $1""", tenant_id)
+    cur = await conn.fetchrow("select id, version, title, summary from platform.legal_current where kind = 'marketplace'")
+    active = bool(a and a["deactivated_at"] is None)
+    return {"active": active, "activated_at": a["activated_at"] if a else None,
+            "activated_by": a["activated_by"] if a else None,
+            "deactivated_at": a["deactivated_at"] if a else None,
+            "accepted_version": a["accepted_version"] if a else None,
+            "terms": dict(cur) if cur else None,
+            "terms_outdated": bool(active and cur and a["accepted_version"] != cur["version"])}
+
+
+async def _tenant_admin(conn, tenant_id: UUID):
+    if not await conn.fetchval("select identity.has_role($1, array['tenant_admin'])", tenant_id):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Só o admin da empresa ativa ou desativa o marketplace")
+
+
+@router.get("/tenants/{tenant_id}/marketplace")
+async def marketplace_status(tenant_id: UUID, claims: dict = Depends(current_claims)):
+    async with user_tx(claims) as conn:
+        await _staff(conn, tenant_id)
+        st = await activation_state(conn, tenant_id)
+        st["verified"] = await conn.fetchval("select verification.tenant_verified($1)", tenant_id)
+        st["can_manage"] = await conn.fetchval("select identity.has_role($1, array['tenant_admin'])", tenant_id)
+    return st
+
+
+class ActivateIn(BaseModel):
+    document_id: UUID   # versão dos termos do marketplace que o admin leu e aceitou
+
+
+@router.post("/tenants/{tenant_id}/marketplace/activate")
+async def activate_marketplace(tenant_id: UUID, body: ActivateIn, claims: dict = Depends(current_claims)):
+    """O admin aceita os termos do marketplace em nome da empresa. Também serve para aceitar uma versão nova."""
+    async with user_tx(claims) as conn:
+        await _tenant_admin(conn, tenant_id)
+        current = await conn.fetchval("select id from platform.legal_current where kind = 'marketplace'")
+        if current != body.document_id:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Há uma versão mais nova dos termos. Recarregue a página.")
+    async with system_tx() as conn:
+        await conn.execute(
+            """insert into marketplace.activations (tenant_id, document_id, activated_by)
+               values ($1, $2, $3::uuid)
+               on conflict (tenant_id) do update set document_id = excluded.document_id,
+                 activated_by = excluded.activated_by, activated_at = now(), deactivated_at = null,
+                 deactivated_by = null""", tenant_id, body.document_id, claims["sub"])
+        await conn.execute(
+            """insert into identity.legal_acceptances (user_id, document_id) values ($1::uuid, $2)
+               on conflict do nothing""", claims["sub"], body.document_id)
+        await conn.execute(
+            """insert into audit.events (tenant_id, actor_id, action, entity, entity_id, new_data)
+               values ($1, $2::uuid, 'MARKETPLACE_ACTIVATED', 'marketplace.activations', $1, $3)""",
+            tenant_id, claims["sub"], {"document_id": str(body.document_id)})
+        return await activation_state(conn, tenant_id)
+
+
+@router.post("/tenants/{tenant_id}/marketplace/deactivate")
+async def deactivate_marketplace(tenant_id: UUID, claims: dict = Depends(current_claims)):
+    """Desativa: nada novo é publicado. Vagas já publicadas seguem até serem concluídas ou canceladas."""
+    async with user_tx(claims) as conn:
+        await _tenant_admin(conn, tenant_id)
+    async with system_tx() as conn:
+        await conn.execute(
+            """update marketplace.activations set deactivated_at = now(), deactivated_by = $2::uuid
+               where tenant_id = $1 and deactivated_at is null""", tenant_id, claims["sub"])
+        await conn.execute(
+            """insert into audit.events (tenant_id, actor_id, action, entity, entity_id)
+               values ($1, $2::uuid, 'MARKETPLACE_DEACTIVATED', 'marketplace.activations', $1)""",
+            tenant_id, claims["sub"])
+        return await activation_state(conn, tenant_id)
 
 
 # ---------------------------------------------------------------- catálogos
@@ -502,7 +586,7 @@ async def list_opportunities(tenant_id: UUID, claims: dict = Depends(current_cla
 @router.post("/tenants/{tenant_id}/opportunities", status_code=201)
 async def post_opportunity(tenant_id: UUID, body: OpportunityIn, claims: dict = Depends(current_claims)):
     async with user_tx(claims) as conn:
-        await _staff_with_plan(conn, tenant_id)
+        await _staff_marketplace(conn, tenant_id)
         oid = await create_opportunity(conn, tenant_id, body, claims["sub"])
     return await announce(oid, claims)
 
@@ -567,7 +651,7 @@ async def edit_draft(tenant_id: UUID, opportunity_id: UUID, body: DraftIn, claim
 async def publish_opportunity(tenant_id: UUID, opportunity_id: UUID, claims: dict = Depends(current_claims)):
     """A empresa revisou o rascunho e escolheu publicar. Só agora os profissionais são avisados."""
     async with user_tx(claims) as conn:
-        await _staff_with_plan(conn, tenant_id)
+        await _staff_marketplace(conn, tenant_id)
         o = await conn.fetchrow("select status, work_date from marketplace.opportunities "
                                 "where tenant_id = $1 and id = $2 for update", tenant_id, opportunity_id)
         if o is None:
@@ -622,8 +706,6 @@ async def decide(tenant_id: UUID, application_id: UUID, body: DecisionIn, claims
                where a.tenant_id = $1 and a.id = $2 for update of o""", tenant_id, application_id)
         if a is None or a["status"] != "applied":
             raise HTTPException(status.HTTP_409_CONFLICT, "Candidatura não está pendente")
-        if body.decision == "accept":
-            await require_plan(conn, tenant_id, "marketplace")
         if body.decision == "reject":
             await conn.execute("update marketplace.applications set status = 'rejected', decided_at = now() where id = $1",
                                application_id)
@@ -737,7 +819,8 @@ async def opportunities_from_gaps(tenant_id: UUID, version_id: UUID, body: GapsI
     from .scheduling import _version_grid   # evita import circular
 
     async with user_tx(claims) as conn:
-        await _staff_with_plan(conn, tenant_id)
+        await _staff_marketplace(conn, tenant_id)
+        await require_plan(conn, tenant_id, "escala")   # a ponte é recurso da escala; o marketplace não tem plano
         grid = await _version_grid(conn, tenant_id, version_id)
         team_id = grid["version"]["team_id"]
         s = await conn.fetchrow("select * from scheduling.team_settings where tenant_id = $1 and team_id = $2",

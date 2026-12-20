@@ -3,7 +3,7 @@ title: Escolher candidatos e acompanhar o trabalho
 description: Candidaturas, aceite, chegada, conclusão e avaliações, do lado da empresa.
 order: 2
 audience: Administradores, RH e gerentes
-plan: Todos os planos
+plan: Marketplace ativado (sem mensalidade)
 status: parcial
 updated: 2026-12-19
 owner: time de Marketplace

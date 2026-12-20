@@ -3,7 +3,7 @@ title: Verificação de empresas e profissionais
 description: O que a Tavat confere antes de liberar vagas e candidaturas, e como enviar os documentos.
 order: 1
 audience: Administradores das empresas e profissionais
-plan: Todos os planos com marketplace
+plan: Marketplace ativado (sem mensalidade)
 status: disponível
 updated: 2026-12-20
 owner: time de Marketplace

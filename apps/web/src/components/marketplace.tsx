@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { SimpleMarkdown } from "./account";
 import { GAP_KIND, type GapKind } from "./schedules";
 import { Alert, brl, errMsg, fmtDate, Modal, useApi, WD, weekday } from "./ui";
 
@@ -23,16 +24,100 @@ const ENG_STATUS: Record<string, string> = {
 };
 const stars = (r: number | null) => (r == null ? "novo" : `★ ${r.toFixed(1)}`);
 
+/* ============================================================ ativação (o marketplace é outro produto) */
+export type MarketplaceState = { active: boolean; activated_at: string | null; activated_by: string | null;
+  deactivated_at: string | null; accepted_version: string | null; terms_outdated: boolean; verified: boolean;
+  can_manage: boolean; terms: { id: string; version: string; title: string; summary: string | null } | null };
+
+/** Estado do marketplace da empresa. Sem ativar, a escala e o planejamento não mostram nenhuma chamada para ele. */
+export function useMarketplace(tenantId: string) {
+  return useApi<MarketplaceState>(`/tenants/${tenantId}/marketplace`);
+}
+
+function MarketplaceActivation({ tenantId, st, onChange }:
+  { tenantId: string; st: MarketplaceState; onChange: (s: MarketplaceState) => void }) {
+  const [doc, setDoc] = useState<{ id: string; version: string; title: string; body_md: string } | null>(null);
+  const [read, setRead] = useState(false);
+  const [ok, setOk] = useState(false);
+  const [msg, setMsg] = useState("");
+  const renewing = st.active && st.terms_outdated;
+
+  async function openTerms() {
+    setMsg("");
+    try { setDoc(await api(`/legal/marketplace`)); setRead(true); } catch (e) { setMsg(errMsg(e)); }
+  }
+  async function activate() {
+    setMsg("");
+    try {
+      const r = await api<MarketplaceState>(`/tenants/${tenantId}/marketplace/activate`,
+        { method: "POST", body: JSON.stringify({ document_id: doc!.id }) });
+      onChange({ ...st, ...r });
+    } catch (e) { setMsg(errMsg(e)); }
+  }
+
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <h2>{renewing ? "Nova versão dos termos do marketplace" : "Marketplace de profissionais"}</h2>
+      {renewing ? (
+        <p className="muted">Os termos do marketplace mudaram (você aceitou a versão {st.accepted_version}). Vagas já
+          publicadas continuam; para publicar novas, o admin da empresa aceita a versão {st.terms?.version}.</p>
+      ) : (
+        <>
+          <p className="muted">O marketplace é um produto à parte da escala: aproxima a sua empresa de profissionais
+            autônomos verificados para <b>trabalhos pontuais</b>. Não tem mensalidade; a Tavat cobra uma comissão por
+            trabalho realizado. Sua escala funciona igual com ou sem ele.</p>
+          {st.deactivated_at && <p className="muted small">Desativado em {fmtDate(st.deactivated_at.slice(0, 10))}.</p>}
+        </>
+      )}
+      {!st.can_manage ? (
+        <Alert kind="info">Só o admin da empresa pode {renewing ? "aceitar a nova versão" : "ativar o marketplace"}.</Alert>
+      ) : !read ? (
+        <button className="btn" onClick={openTerms}>Ler os termos do marketplace</button>
+      ) : doc && (
+        <>
+          <div className="scroll" style={{ maxHeight: 320, border: "1px solid var(--line, #e7eaee)", borderRadius: 8,
+            padding: "4px 14px", margin: "10px 0" }}>
+            <h3>{doc.title} · versão {doc.version}</h3>
+            <SimpleMarkdown text={doc.body_md} />
+          </div>
+          <label className="row small" style={{ gap: 8, marginBottom: 10 }}>
+            <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
+            Li e aceito os termos do marketplace em nome da empresa.
+          </label>
+          <button className="btn" disabled={!ok} onClick={activate}>
+            {renewing ? "Aceitar a nova versão" : "Ativar o marketplace"}</button>
+        </>
+      )}
+      {!st.verified && !renewing && (
+        <p className="muted small" style={{ marginTop: 10 }}>Para publicar vagas, a empresa também precisa ser
+          verificada pela Tavat (página Verificação).</p>
+      )}
+      <Alert>{msg}</Alert>
+    </div>
+  );
+}
+
 /* ============================================================ empresa */
 export function CompanyOpportunities({ tenantId }: { tenantId: string }) {
   const list = useApi<OppRow[]>(`/tenants/${tenantId}/opportunities`);
+  const mk = useMarketplace(tenantId);
   const [open, setOpen] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const st = mk.data;
+  async function deactivate() {
+    if (!window.confirm("Desativar o marketplace? Nada novo será publicado. Vagas já publicadas continuam até serem concluídas ou canceladas.")) return;
+    try { mk.setData({ ...st!, ...(await api<MarketplaceState>(`/tenants/${tenantId}/marketplace/deactivate`, { method: "POST" })) }); }
+    catch (e) { window.alert(errMsg(e)); }
+  }
+  if (mk.error) return <Alert>{mk.error}</Alert>;
+  if (!st) return <p className="muted">Carregando…</p>;
+  if (!st.active && !list.data?.length) return <MarketplaceActivation tenantId={tenantId} st={st} onChange={mk.setData} />;
   return (
     <>
+      {(!st.active || st.terms_outdated) && <MarketplaceActivation tenantId={tenantId} st={st} onChange={mk.setData} />}
       <div className="row" style={{ marginBottom: 12 }}>
         <p className="muted" style={{ flex: 1 }}>Vagas avulsas para demandas pontuais. No aceite imediato, quem aceitar primeiro leva; nas outras, você escolhe entre os candidatos.</p>
-        <button className="btn" onClick={() => setCreating(true)}>Nova vaga</button>
+        {st.active && !st.terms_outdated && <button className="btn" onClick={() => setCreating(true)}>Nova vaga</button>}
       </div>
       <Alert>{list.error}</Alert>
       {!!list.data?.filter((o) => o.status === "draft").length && (
@@ -63,6 +148,13 @@ export function CompanyOpportunities({ tenantId }: { tenantId: string }) {
           </table>
         )}
       </div>
+      {st.active && (
+        <p className="muted small" style={{ marginTop: 10 }}>
+          Marketplace ativado{st.activated_at ? ` em ${fmtDate(st.activated_at.slice(0, 10))}` : ""}
+          {st.activated_by ? ` por ${st.activated_by}` : ""} · termos versão {st.accepted_version}
+          {st.can_manage && <> · <button className="btn ghost sm" onClick={deactivate}>Desativar o marketplace</button></>}
+        </p>
+      )}
       {open && <OpportunityDetail tenantId={tenantId} id={open} onClose={() => { setOpen(null); list.reload(); }} />}
       {creating && <NewOpportunity tenantId={tenantId} onClose={(id) => { setCreating(false); list.reload(); if (id) setOpen(id); }} />}
     </>

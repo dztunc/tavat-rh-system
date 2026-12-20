@@ -7,6 +7,14 @@ updated: 2026-12-20
 owner: time de Produto
 ---
 
+## 20/12 · Marketplace · Produto à parte, com ativação própria
+
+- O marketplace saiu dos planos de escala: não tem mensalidade e funciona mesmo sem assinatura da escala.
+- O admin da empresa ativa o marketplace em **Vagas**, com aceite dos **termos do marketplace para empresas**, e
+  pode desativar quando quiser.
+- Sem o marketplace ativado, a escala e o planejamento não mostram a opção de levar lacunas a ele.
+- Empresas que já tinham vagas continuam com o marketplace ativado.
+
 ## 20/12 · Escalas · Tipo de lacuna e dias de pico
 
 - A grade da escala mostra o tipo de cada lacuna: **imprevista** (surgiu depois da publicação), **pico** (dia

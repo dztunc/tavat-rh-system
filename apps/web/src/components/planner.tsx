@@ -262,7 +262,10 @@ function ApplyPanel({ tenantId, plan, onApplied }: { tenantId: string; plan: Pla
   const [msg, setMsg] = useState<{ kind: "err" | "ok"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const key = (team: string, date: string) => `${team}|${date}`;
-  const get = (k: string, slots: number): Decision => dec[k] ?? { source: "marketplace", slots, employee_ids: [] };
+  // Sem o marketplace ativado, ele não aparece como forma de resolver (produtos separados).
+  const mk = useApi<{ active: boolean }>(`/tenants/${tenantId}/marketplace`);
+  const market = !!mk.data?.active;
+  const get = (k: string, slots: number): Decision => dec[k] ?? { source: market ? "marketplace" : "none", slots, employee_ids: [] };
 
   async function loadCands(team: string, date: string) {
     const k = key(team, date);
@@ -294,10 +297,10 @@ function ApplyPanel({ tenantId, plan, onApplied }: { tenantId: string; plan: Pla
     <div className="card">
       <div className="row" style={{ marginBottom: 8 }}>
         <h2 style={{ flex: 1 }}>Cobrir as lacunas</h2>
-        <button className="btn ghost sm" onClick={() => setAll("marketplace")}>Tudo no marketplace</button>
+        {market && <button className="btn ghost sm" onClick={() => setAll("marketplace")}>Tudo no marketplace</button>}
         <button className="btn ghost sm" onClick={() => setAll("none")}>Deixar em aberto</button>
       </div>
-      <p className="muted small">Para cada lacuna: <b>remanejamento interno</b> (alguém da empresa, da mesma função, que já trabalharia nesse dia numa equipe com sobra, sem dia extra) ou <b>vaga no marketplace</b>.</p>
+      <p className="muted small">Para cada lacuna: <b>remanejamento interno</b> (alguém da empresa, da mesma função, que já trabalharia nesse dia numa equipe com sobra, sem dia extra) {market ? <> ou <b>vaga no marketplace</b></> : <> ou deixar em aberto para resolver por contratação ou hora extra</>}.</p>
       <div className="scroll" style={{ maxHeight: 440, marginTop: 10 }}>
         <table className="tbl">
           <thead><tr><th>Dia</th><th>Função</th><th>Faltam</th><th>Como cobrir</th><th /></tr></thead>
@@ -311,7 +314,7 @@ function ApplyPanel({ tenantId, plan, onApplied }: { tenantId: string; plan: Pla
                 <td>
                   <select className="input" style={{ width: 210 }} value={d.source} disabled={!future(g.date) && d.source === "marketplace"}
                     onChange={(e) => { const source = e.target.value as Decision["source"]; setDec({ ...dec, [k]: { ...d, source } }); if (source === "internal" && !c) loadCands(g.role.key, g.date); }}>
-                    <option value="marketplace">Vaga no marketplace{g.role.daily_rate ? ` (${brl(g.role.daily_rate)})` : ""}</option>
+                    {market && <option value="marketplace">Vaga no marketplace{g.role.daily_rate ? ` (${brl(g.role.daily_rate)})` : ""}</option>}
                     <option value="internal">Remanejamento interno</option>
                     <option value="none">Deixar em aberto</option>
                   </select>

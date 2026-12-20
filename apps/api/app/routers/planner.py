@@ -20,7 +20,7 @@ from ..db import user_tx
 from ..scheduling.engine import EmployeeInput, Rules
 from ..scheduling.gaps import STRUCTURAL_MAX_WEEKS, blocked_message, structural_streak
 from ..scheduling.planner import PlanParams, RoleInput, dbwd, plan
-from .marketplace import OpportunityIn, create_opportunity, service_title
+from .marketplace import OpportunityIn, activation_state, create_opportunity, service_title
 from .scheduling import month_bounds
 
 router = APIRouter(tags=["planner"])
@@ -263,7 +263,10 @@ async def apply_plan(tenant_id: UUID, plan_id: UUID, body: ApplyIn, claims: dict
             drafts.append({"team_id": key, "team": r["name"], "version_id": str(vid), "version_no": vno})
         version_of = {d["team_id"]: UUID(d["version_id"]) for d in drafts}
 
-        # 2) Lacunas: remanejamento interno ou vaga no marketplace.
+        # 2) Lacunas: remanejamento interno ou vaga no marketplace (só com o marketplace ativado).
+        if any(v.source == "marketplace" for v in body.vacancies) and not (await activation_state(conn, tenant_id))["active"]:
+            raise HTTPException(status.HTTP_403_FORBIDDEN,
+                                "O marketplace não está ativado para a sua empresa. Escolha outra forma de resolver.")
         transfers, opportunities, blocked, skipped = [], [], [], 0
         branch = p["branch_id"]
         for v in sorted(body.vacancies, key=lambda x: x.date):   # em ordem: o corte conta os rascunhos anteriores

@@ -83,6 +83,19 @@ PostgreSQL é a fonte da verdade; Redis só distribui. Mecanismo compartilhado (
 `FOR UPDATE SKIP LOCKED`, lease com expiração, backoff, limite de tentativas, dead-letter com alerta e consumidores
 idempotentes. Sem lock aberto durante chamada externa.
 
+Feito (Fase 2, etapa 1): `apps/api/app/durable.py`, aplicado primeiro à `notification.outbox`
+(migração `20261220182945_fila_recuperavel`: `next_attempt_at`, `locked_until`, `last_attempt_at`).
+
+| Situação | O que acontece |
+|---|---|
+| Caminho normal | `queue_message` grava e enfileira no Redis; `send_notification` reserva a linha pelo id (lease de 2 min) e envia |
+| Redis fora ou job perdido | O cron `recover_notifications` (a cada minuto) pega pendentes com mais de 20 s, até 50 por vez |
+| Worker caiu no meio | O lease vence e a linha volta para a fila |
+| Falha no envio | Nova tentativa em 30 s, 60 s, 120 s, 240 s (teto de 1 h) |
+| 5 falhas | Dead-letter (`failed`), código apagado, `log.error` (Sentry quando configurado) |
+| Mensagem com mais de 24 h | Expira sem enviar (o código já não vale) |
+| Job duplicado no Redis | A reserva falha e o job sai sem enviar de novo |
+
 ## Segurança (ADR-003 e ADR-004)
 
 - Leituras do usuário: `user_tx` com RLS.

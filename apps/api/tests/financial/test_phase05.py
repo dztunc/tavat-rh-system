@@ -5,7 +5,9 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from app import db, payments
+from app import db
+from app.financial.adapters.gateways import registry
+from app.financial.errors import GatewayUnavailable
 from app.config import Settings, get_settings
 from app.routers import billing
 
@@ -61,21 +63,21 @@ async def psid_b() -> str:
 
 # ------------------------------------------------------------ R1 e R8: gateway e ambiente explícitos
 async def test_configuracao_bloqueia_combinacoes_proibidas():
-    assert payments.config_errors(cfg()) == []                                              # produção certa
-    assert payments.config_errors(cfg(asaas_api_key=""))                                    # sem chave
-    assert payments.config_errors(cfg(asaas_webhook_token=""))                              # sem token do webhook
-    assert payments.config_errors(cfg(billing_provider="simulated"))                        # simulado em produção
-    assert payments.config_errors(cfg(asaas_env="sandbox"))                                 # sandbox em produção
-    assert payments.config_errors(cfg(billing_provider="pagarme"))                          # gateway desconhecido
-    assert payments.config_errors(cfg(billing_provider=""))                                 # não declarado
-    assert payments.config_errors(cfg(app_env="prod"))                                      # ambiente desconhecido
-    assert payments.config_errors(cfg(app_env="staging", asaas_env="sandbox")) == []        # homologação no sandbox
+    assert registry.config_errors(cfg()) == []                                              # produção certa
+    assert registry.config_errors(cfg(asaas_api_key=""))                                    # sem chave
+    assert registry.config_errors(cfg(asaas_webhook_token=""))                              # sem token do webhook
+    assert registry.config_errors(cfg(billing_provider="simulated"))                        # simulado em produção
+    assert registry.config_errors(cfg(asaas_env="sandbox"))                                 # sandbox em produção
+    assert registry.config_errors(cfg(billing_provider="pagarme"))                          # gateway desconhecido
+    assert registry.config_errors(cfg(billing_provider=""))                                 # não declarado
+    assert registry.config_errors(cfg(app_env="prod"))                                      # ambiente desconhecido
+    assert registry.config_errors(cfg(app_env="staging", asaas_env="sandbox")) == []        # homologação no sandbox
     # Desenvolvimento: sem declarar, a chave decide (compatível); declarar asaas sem chave falha.
     dev = cfg(app_env="development", billing_provider="", asaas_api_key="", asaas_webhook_token="")
-    assert payments.config_errors(dev) == [] and payments.resolve_provider(dev) == "simulated"
-    assert payments.config_errors(cfg(app_env="development", asaas_api_key=""))
+    assert registry.config_errors(dev) == [] and registry.resolve_provider(dev) == "simulated"
+    assert registry.config_errors(cfg(app_env="development", asaas_api_key=""))
     with pytest.raises(RuntimeError):
-        payments.check_config(cfg(billing_provider="simulated"))
+        registry.check_config(cfg(billing_provider="simulated"))
     assert Settings.model_fields["app_env"].default == "production"                         # padrão restritivo
 
 
@@ -117,8 +119,8 @@ async def test_timeout_fica_desconhecido_e_concilia_sem_duplicar(client, h, monk
 
         async def timeout(**kw):
             created.append(kw["external_reference"])
-            raise payments.GatewayUnavailable()
-        monkeypatch.setattr(payments, "create_subscription", timeout)
+            raise GatewayUnavailable()
+        monkeypatch.setattr(registry.get("simulated"), "create_subscription", timeout)
         r = await contract(client, h)
         assert r.status_code == 503
         async with db.system_tx() as conn:
@@ -131,7 +133,7 @@ async def test_timeout_fica_desconhecido_e_concilia_sem_duplicar(client, h, monk
         async def found(ref):
             assert ref == op["external_reference"]
             return "sub_conciliada_1"
-        monkeypatch.setattr(payments, "find_subscription", found)
+        monkeypatch.setattr(registry.get("simulated"), "find_subscription", found)
         r = await contract(client, h)
         assert r.status_code == 200, r.text
         assert len(created) == 1 and await psid_b() == "sub_conciliada_1"
@@ -145,19 +147,19 @@ async def test_timeout_e_gateway_sem_registro_cria_de_novo(client, h, monkeypatc
         async with db.system_tx() as conn:
             await conn.execute("update billing.subscriptions set provider_subscription_id = null where tenant_id = $1::uuid",
                                TENANT_B)
-        real = payments.create_subscription
+        real = registry.get("simulated").create_subscription
         calls = {"n": 0}
 
         async def flaky(**kw):
             calls["n"] += 1
             if calls["n"] == 1:
-                raise payments.GatewayUnavailable()
+                raise GatewayUnavailable()
             return await real(**kw)
 
         async def not_found(ref):
             return None
-        monkeypatch.setattr(payments, "create_subscription", flaky)
-        monkeypatch.setattr(payments, "find_subscription", not_found)
+        monkeypatch.setattr(registry.get("simulated"), "create_subscription", flaky)
+        monkeypatch.setattr(registry.get("simulated"), "find_subscription", not_found)
         assert (await contract(client, h)).status_code == 503
         assert (await contract(client, h)).status_code == 200       # não achou no gateway: pode criar
         async with db.system_tx() as conn:
@@ -225,8 +227,9 @@ async def test_transicao_duvidosa_confirmada_no_gateway(client, h, monkeypatch):
             assert (await webhook(client, "f05_5", "PAYMENT_RECEIVED_IN_CASH", pay)).json()["result"] == "paid"
 
             async def remote(pid):
-                return {"id": pid, "status": "PENDING"}                    # o recebimento em dinheiro foi desfeito
-            monkeypatch.setattr(payments, "get_payment", remote)
+                return "pending"                                           # o recebimento em dinheiro foi desfeito
+            # O evento veio pelo webhook do Asaas: quem confirma é o gateway de origem do evento (router.for_record).
+            monkeypatch.setattr(registry.get("asaas"), "get_payment_status", remote)
             r = await webhook(client, "f05_6", "PAYMENT_RECEIVED_IN_CASH_UNDONE", pay | {"status": "PENDING"})
             assert r.json()["result"] == "pending"
     finally:

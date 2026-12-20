@@ -362,7 +362,7 @@ export function ProProfile({ current, onSaved }: { current: Profile | null; onSa
         onChange={(e) => setF({ ...f, hide_below_rate: e.target.checked })} /> Não me mostrar vagas abaixo da minha diária mínima</label>
       <label className="ck"><input type="checkbox" checked={f.share} onChange={(e) => setF({ ...f, share: e.target.checked })} /> Compartilhar minha disponibilidade com empresas no marketplace</label>
       <label className="ck"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Estou disponível para receber vagas</label>
-      <p className="muted small" style={{ margin: "8px 0" }}>Empresas onde você tem carteira assinada não aparecem para você como freela (regra da CLT).</p>
+      <p className="muted small" style={{ margin: "8px 0" }}>Empresas onde você tem carteira assinada não aparecem para você no marketplace (regra da CLT).</p>
       <Alert>{msg}</Alert>
       <button className="btn full">Salvar perfil</button>
     </form>

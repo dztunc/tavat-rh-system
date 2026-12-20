@@ -140,6 +140,27 @@ async def lookup_cnpj(cnpj: str, requester_name: str = "") -> dict:
     }
 
 
+async def lookup_cep(cep: str) -> dict:
+    """Endereço pelo CEP (BrasilAPI, que consulta Correios e outras bases). Só preenche o formulário: a pessoa confere."""
+    if get_settings().cep_lookup == "simulated":
+        return {"postal_code": cep, "street": "Avenida Goiás", "district": "Setor Central", "city": "Goiânia",
+                "state": "GO", "fonte": "simulada"}
+    try:
+        async with httpx.AsyncClient(timeout=8) as http:
+            r = await http.get(f"https://brasilapi.com.br/api/cep/v1/{cep}", headers={"User-Agent": "tavat-rh-system"})
+    except httpx.HTTPError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "Busca de CEP indisponível agora. Preencha o endereço manualmente.") from exc
+    if r.status_code == 404:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "CEP não encontrado. Confira o número ou preencha manualmente.")
+    if r.status_code >= 400:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "Busca de CEP indisponível agora. Preencha o endereço manualmente.")
+    d = r.json()
+    return {"postal_code": cep, "street": d.get("street") or "", "district": d.get("neighborhood") or "",
+            "city": d.get("city") or "", "state": (d.get("state") or "").upper(), "fonte": "BrasilAPI"}
+
+
 # ------------------------------------------------------------ fornecedor de KYC (futuro)
 def provider() -> str:
     return get_settings().kyc_provider

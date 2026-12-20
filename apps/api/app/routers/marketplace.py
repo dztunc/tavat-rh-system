@@ -51,6 +51,17 @@ async def areas(claims: dict = Depends(current_claims)):
         return [dict(r) for r in await conn.fetch("select id, slug, name from professionals.areas order by name")]
 
 
+@router.get("/cep/{cep}")
+async def cep_lookup(cep: str, claims: dict = Depends(current_claims)):
+    """Só com login (não vira proxy aberto da BrasilAPI). O navegador não fala com o serviço externo."""
+    from .. import kyc
+    from ..signups import digits
+    cep = digits(cep)
+    if len(cep) != 8:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "CEP precisa ter 8 dígitos")
+    return await kyc.lookup_cep(cep)
+
+
 @router.get("/cities")
 async def cities(claims: dict = Depends(current_claims)):
     async with user_tx(claims) as conn:
@@ -146,6 +157,85 @@ async def put_professional(body: ProfessionalIn, claims: dict = Depends(current_
                  consented_at = case when $2 then now() else availability.sharing_consents.consented_at end,
                  revoked_at = case when not $2 then now() end""", uid, body.share_availability)
         return {"profile": await _professional(conn, uid)}
+
+
+# ---------------------------------------------------------------- dados para receber (DEC-FIN-E)
+# Repasse por Pix sempre na chave do próprio titular: o CPF do cadastro ou o CNPJ do MEI. Os mesmos campos servem
+# para abrir a subconta do Asaas no modelo 2 (POST /v3/accounts) sem pedir nada de novo.
+class PayoutIn(BaseModel):
+    birth_date: date
+    postal_code: str = Field(min_length=8, max_length=9)
+    street: str = Field(min_length=2, max_length=200)
+    address_number: str = Field(min_length=1, max_length=20)
+    complement: str | None = Field(None, max_length=100)
+    district: str = Field(min_length=2, max_length=100)
+    address_city: str = Field(min_length=2, max_length=100)
+    address_state: str = Field(min_length=2, max_length=2)
+    monthly_income: float = Field(gt=0, le=10_000_000)
+    mei_cnpj: str | None = None
+    pix_key_type: Literal["cpf", "cnpj"] = "cpf"
+    pix_confirmed: bool
+
+
+def _mask(doc: str) -> str:
+    return f"{doc[:3]}.***.***-{doc[-2:]}" if len(doc) == 11 else f"{doc[:2]}.***.***/****-{doc[-2:]}"
+
+
+async def _payout(conn, uid: str) -> dict | None:
+    row = await conn.fetchrow(
+        """select p.*, u.cpf from professionals.payout_profiles p join identity.user_profiles u on u.user_id = p.user_id
+           where p.user_id = $1::uuid""", uid)
+    if row is None:
+        return None
+    d = {k: row[k] for k in ("birth_date", "postal_code", "street", "address_number", "complement", "district",
+                             "address_city", "address_state", "mei_cnpj", "pix_key_type")}
+    d["monthly_income"] = float(row["monthly_income"])
+    d["pix_key"] = _mask(row["mei_cnpj"] if row["pix_key_type"] == "cnpj" else row["cpf"])   # nunca o documento inteiro
+    return d
+
+
+@router.get("/me/professional/payout")
+async def get_payout(claims: dict = Depends(current_claims)):
+    async with user_tx(claims) as conn:
+        return {"payout": await _payout(conn, claims["sub"])}
+
+
+@router.put("/me/professional/payout")
+async def put_payout(body: PayoutIn, claims: dict = Depends(current_claims)):
+    from ..signups import cnpj_ok, digits
+    uid = claims["sub"]
+    today = date.today()
+    age = today.year - body.birth_date.year - ((today.month, today.day) < (body.birth_date.month, body.birth_date.day))
+    if age < 18 or age > 100:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Para trabalhar pela Tavat é preciso ter 18 anos ou mais")
+    cep = digits(body.postal_code)
+    if len(cep) != 8:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "CEP inválido")
+    mei = digits(body.mei_cnpj) or None
+    if mei and not cnpj_ok(mei):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "CNPJ do MEI inválido")
+    if body.pix_key_type == "cnpj" and not mei:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Chave Pix por CNPJ só para quem é MEI")
+    if not body.pix_confirmed:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "Confirme que o documento escolhido é uma chave Pix sua: o repasse vai para ela")
+    async with user_tx(claims) as conn:
+        if not await conn.fetchval("select 1 from professionals.profiles where user_id = $1::uuid", uid):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Crie seu perfil profissional antes")
+        await conn.execute(
+            """insert into professionals.payout_profiles (user_id, birth_date, postal_code, street, address_number,
+                 complement, district, address_city, address_state, monthly_income, mei_cnpj, pix_key_type, pix_confirmed_at)
+               values ($1::uuid, $2, $3, $4, $5, $6, $7, $8, upper($9), $10, $11, $12, now())
+               on conflict (user_id) do update set birth_date = excluded.birth_date, postal_code = excluded.postal_code,
+                 street = excluded.street, address_number = excluded.address_number, complement = excluded.complement,
+                 district = excluded.district, address_city = excluded.address_city,
+                 address_state = excluded.address_state, monthly_income = excluded.monthly_income,
+                 mei_cnpj = excluded.mei_cnpj, pix_key_type = excluded.pix_key_type,
+                 pix_confirmed_at = now(), updated_at = now()""",
+            uid, body.birth_date, cep, body.street.strip(), body.address_number.strip(),
+            (body.complement or "").strip() or None, body.district.strip(), body.address_city.strip(),
+            body.address_state, body.monthly_income, mei, body.pix_key_type)
+        return {"payout": await _payout(conn, uid)}
 
 
 # ---------------------------------------------------------------- lado do profissional

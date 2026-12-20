@@ -505,35 +505,70 @@ function JobDetail({ j, onBack, onChange }: { j: Job; onBack: () => void; onChan
 }
 
 // ---------------------------------------------------------------- ganhos
+type Earning = { date: string; company: string; title: string; kind: "trabalho" | "compensacao" | "reserva"; amount: number };
+type Earnings = { year: number; items: Earning[]; companies: { company: string; total: number }[]; total: number; notice: string };
+const EARN_KIND: Record<Earning["kind"], string> = { trabalho: "Trabalho", compensacao: "Compensação", reserva: "Reserva" };
+
 function Money({ jobs }: { jobs: Job[] }) {
-  const done = jobs.filter((j) => j.status === "completed");
+  const thisYear = new Date().getFullYear();
+  const [year, setYear] = useState(thisYear);
+  const ex = useApi<Earnings>(`/me/earnings?year=${year}`);
   const next = jobs.filter((j) => ["confirmed", "checked_in"].includes(j.status));
   const month = new Date().toLocaleDateString("sv-SE").slice(0, 7);
-  const sum = (l: Job[]) => l.reduce((s, j) => s + j.agreed_rate, 0);
-  const byMonth = new Map<string, Job[]>();
-  for (const j of done) byMonth.set(j.work_date.slice(0, 7), [...(byMonth.get(j.work_date.slice(0, 7)) ?? []), j]);
+  const items = ex.data?.items ?? [];
+  const sum = (l: Earning[]) => l.reduce((s, i) => s + i.amount, 0);
+  const inMonth = items.filter((i) => i.date.startsWith(month));
+  const byMonth = new Map<string, Earning[]>();
+  for (const i of items) byMonth.set(i.date.slice(0, 7), [...(byMonth.get(i.date.slice(0, 7)) ?? []), i]);
+  function download() {
+    const cell = (v: string) => (/[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const lines = ["Data;Empresa;Trabalho;Tipo;Valor (R$)",
+      ...items.map((i) => [fmtDate(i.date, { day: "2-digit", month: "2-digit", year: "numeric" }), i.company, i.title,
+        EARN_KIND[i.kind], i.amount.toFixed(2).replace(".", ",")].map(cell).join(";"))];
+    const url = URL.createObjectURL(new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a"); a.href = url; a.download = `extrato-tavat-${year}.csv`; a.click();
+    URL.revokeObjectURL(url);
+  }
   return (
     <>
       <div className="pa-money">
-        <div className="big"><small>Ganhos neste mês</small><b>{brl(sum(done.filter((j) => j.work_date.startsWith(month))))}</b>
-          <span>{done.filter((j) => j.work_date.startsWith(month)).length} trabalho(s) concluído(s)</span></div>
-        <div><small>A receber (agendados)</small><b>{brl(sum(next))}</b></div>
-        <div><small>Total na Tavat</small><b>{brl(sum(done))}</b></div>
+        <div className="big"><small>Ganhos neste mês</small><b>{brl(year === thisYear ? sum(inMonth) : 0)}</b>
+          <span>{year === thisYear ? inMonth.filter((i) => i.kind === "trabalho").length : 0} trabalho(s) concluído(s)</span></div>
+        <div><small>A receber (agendados)</small><b>{brl(next.reduce((s, j) => s + j.agreed_rate, 0))}</b></div>
+        <div><small>Total em {year}</small><b>{brl(ex.data?.total ?? 0)}</b></div>
       </div>
-      <div className="pa-banner info"><I n="info" /><span>O pagamento ainda é feito pela empresa, direto para você. Pix pela Tavat, extrato e informe de rendimentos estão chegando.</span></div>
+      <div className="row" style={{ gap: 8, margin: "4px 0 12px" }}>
+        {[thisYear, thisYear - 1].map((y) => (
+          <button key={y} type="button" className={`chip${year === y ? " on" : ""}`} onClick={() => setYear(y)}>{y}</button>))}
+        <span style={{ flex: 1 }} />
+        <button type="button" className="btn ghost sm" onClick={download} disabled={!items.length}>Baixar extrato</button>
+      </div>
+      <div className="pa-banner info"><I n="info" /><span>{ex.data?.notice ?? "Resumo dos valores registrados na Tavat."} O pagamento ainda é feito pela empresa, direto para você.</span></div>
+      {ex.error && <Alert>{ex.error}</Alert>}
+      {!!ex.data?.companies.length && (
+        <section>
+          <h3 className="pa-h">Por empresa em {year}</h3>
+          <div className="pa-jobs">{ex.data.companies.map((c) => (
+            <div key={c.company} className="pa-job static">
+              <div className="pa-job-b"><b>{c.company}</b></div>
+              <div className="pa-job-r"><b>{brl(c.total)}</b></div>
+            </div>
+          ))}</div>
+        </section>
+      )}
       {[...byMonth.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([m, l]) => (
         <section key={m}>
           <h3 className="pa-h">{new Date(`${m}-15`).toLocaleDateString("pt-BR", { month: "long", year: "numeric" })} · {brl(sum(l))}</h3>
-          <div className="pa-jobs">{l.map((j) => (
-            <div key={j.engagement_id} className="pa-job static">
-              <div className="pa-job-d"><b>{fmtDate(j.work_date, { day: "2-digit" })}</b><small>{weekday(j.work_date)}</small></div>
-              <div className="pa-job-b"><b>{j.title}</b><small>{j.company}</small></div>
-              <div className="pa-job-r"><b>{brl(j.agreed_rate)}</b></div>
+          <div className="pa-jobs">{[...l].reverse().map((i, n) => (
+            <div key={`${i.date}-${n}`} className="pa-job static">
+              <div className="pa-job-d"><b>{fmtDate(i.date, { day: "2-digit" })}</b><small>{weekday(i.date)}</small></div>
+              <div className="pa-job-b"><b>{i.title}</b><small>{i.company}{i.kind !== "trabalho" ? ` · ${EARN_KIND[i.kind]}` : ""}</small></div>
+              <div className="pa-job-r"><b>{brl(i.amount)}</b></div>
             </div>
           ))}</div>
         </section>
       ))}
-      {!done.length && <div className="pa-empty"><b>Sem ganhos ainda.</b><span>Os trabalhos concluídos aparecem aqui, por mês.</span></div>}
+      {ex.data && !items.length && <div className="pa-empty"><b>Sem ganhos em {year}.</b><span>Trabalhos concluídos, compensações e reservas pagas aparecem aqui, por mês.</span></div>}
     </>
   );
 }

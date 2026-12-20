@@ -7,6 +7,15 @@ updated: 2026-12-20
 owner: time de Produto
 ---
 
+## 20/12 · Empresa · Relatórios
+
+- Nova página **Empresa › Relatórios**: escala publicada, cobertura por dia, folgas e domingos, ausências, ciência
+  da escala, ponto, custo do marketplace e profissionais. Prévia na tela e exportação em CSV.
+- A escala publicada imprime em grade para o mural, uma página por equipe.
+- O gerente vê só as equipes dele; compras e financeiro veem os relatórios do marketplace.
+- Para o profissional, a aba **Ganhos** virou extrato: trabalhos, compensações e reservas por mês e por empresa,
+  com download em CSV.
+
 ## 20/12 · Equipe · Ponto dos colaboradores
 
 - A empresa liga o ponto em **Equipe › Ponto**. O colaborador marca entrada, intervalo e saída no app, com a hora

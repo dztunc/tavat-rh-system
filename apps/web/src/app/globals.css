@@ -537,3 +537,11 @@ img.v-file { min-height: 0; }
 .fill-mode input { position: absolute; opacity: 0; pointer-events: none; }
 .fill-mode span { font-size: 12.5px; color: var(--mut); }
 @media (max-width: 640px) { .fill-mode { grid-template-columns: 1fr; } }
+
+/* Relatórios */
+.rep-cat { display: grid; gap: 16px; }
+.rep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.rep-card { display: flex; flex-direction: column; gap: 4px; text-align: left; cursor: pointer; font: inherit; color: inherit; padding: 14px; }
+.rep-card:hover:not(:disabled) { border-color: var(--acc); }
+.rep-card.on { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc) inset; }
+.rep-card.off { opacity: .6; cursor: not-allowed; }

@@ -11,7 +11,7 @@ from .financial.errors import GatewayError
 from .observability import init_sentry
 from .config import get_settings
 from .routers import (admin, admin_assistant, assistant, attendance, auth, billing, gap_menu, help, legal, marketplace, members,
-                      notifications, onboarding, planner, project, scheduling, tenants, verification)
+                      notifications, onboarding, planner, project, reports, scheduling, tenants, verification)
 
 
 @asynccontextmanager
@@ -125,6 +125,7 @@ app.include_router(verification.router)
 app.include_router(notifications.router)
 app.include_router(project.router)
 app.include_router(attendance.router)
+app.include_router(reports.router)
 
 
 @app.get("/health", tags=["infra"])

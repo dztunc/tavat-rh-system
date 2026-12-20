@@ -63,7 +63,16 @@ Sem chegada até 60 min depois do início, conta como falta. Por 30 dias você n
 primeira onda. Com 3 faltas em 90 dias, a Tavat revisa o perfil com você antes de qualquer decisão.
 :::
 
+## Ganhos e extrato
+
+A aba **Ganhos** mostra, por mês e por empresa, os trabalhos concluídos, as compensações (cancelamento tardio ou
+dispensa pela empresa) e as reservas pagas. Escolha o ano e use **Baixar extrato** para ter a lista em CSV.
+
+:::nota
+O extrato é um resumo dos valores registrados na Tavat. Não é informe de rendimentos oficial.
+:::
+
 :::planejado Pagamento
-A diária ainda é paga pela empresa diretamente a você, fora da Tavat. Pagamento por Pix pela plataforma, extrato de
-ganhos e informe para imposto estão previstos.
+A diária ainda é paga pela empresa diretamente a você, fora da Tavat. Pagamento por Pix pela plataforma e informe
+para imposto estão previstos.
 :::

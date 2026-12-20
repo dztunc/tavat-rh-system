@@ -10,6 +10,7 @@ import { ProfessionalApp } from "@/components/pro";
 import { PlanBanner, Planner } from "@/components/planner";
 import { MySchedule, SchedulesPanel } from "@/components/schedules";
 import { CompanyAttendance, MyAttendance, useMyAttendance } from "@/components/attendance";
+import { CompanyReports } from "@/components/reports";
 import { PendingTerms, SecurityModal, type PendingLegal } from "@/components/account";
 import { BillingPanel, EmployeeEditModal, MembersPanel } from "@/components/company-admin";
 import { NotificationBell } from "@/components/notifications";
@@ -156,7 +157,7 @@ export default function Home() {
   );
 }
 
-type CompanyTab = "planner" | "schedules" | "assistant" | "attendance" | "vagas" | "people" | "import" | "org" | "users" | "billing" | "verification";
+type CompanyTab = "planner" | "schedules" | "assistant" | "attendance" | "reports" | "vagas" | "people" | "import" | "org" | "users" | "billing" | "verification";
 
 /* Páginas da empresa: endereço, rótulo, ícone, grupo do menu e descrição. */
 const PAGES: Record<CompanyTab, { slug: string; label: string; icon: NavItem["icon"]; group: string; desc: string }> = {
@@ -178,6 +179,8 @@ const PAGES: Record<CompanyTab, { slug: string; label: string; icon: NavItem["ic
     desc: "Trabalhos pontuais com profissionais autônomos verificados." },
   verification: { slug: "verificacao", label: "Verificação", icon: "inbox", group: "MARKETPLACE",
     desc: "Dados e documentos da empresa para publicar vagas no marketplace." },
+  reports: { slug: "relatorios", label: "Relatórios", icon: "log", group: "EMPRESA",
+    desc: "Escala, cobertura, folgas, ponto e marketplace por período. Prévia na tela e exportação em CSV." },
   users: { slug: "usuarios", label: "Usuários", icon: "user", group: "EMPRESA",
     desc: "Quem acessa o painel e com qual papel." },
   billing: { slug: "assinatura", label: "Assinatura", icon: "cash", group: "EMPRESA",
@@ -189,12 +192,12 @@ const SLUG_TAB: Record<string, CompanyTab> = Object.fromEntries(
 
 /* O que cada papel da empresa vê. */
 const VIEWS: Record<Exclude<Role, "employee">, CompanyTab[]> = {
-  tenant_admin: ["planner", "schedules", "assistant", "attendance", "people", "import", "org", "vagas", "verification", "users", "billing"],
-  hr: ["planner", "schedules", "assistant", "attendance", "people", "import", "org", "vagas", "users"],
-  manager: ["schedules", "assistant", "attendance", "people", "vagas"],
+  tenant_admin: ["planner", "schedules", "assistant", "attendance", "people", "import", "org", "vagas", "verification", "reports", "users", "billing"],
+  hr: ["planner", "schedules", "assistant", "attendance", "people", "import", "org", "vagas", "reports", "users"],
+  manager: ["schedules", "assistant", "attendance", "people", "vagas", "reports"],
   it: ["users", "org"],
-  finance: ["billing"],
-  buyer: ["vagas", "schedules"],
+  finance: ["billing", "reports"],
+  buyer: ["vagas", "schedules", "reports"],
   viewer: ["schedules"],
 };
 
@@ -229,6 +232,7 @@ function CompanyShell({ role, tenantId, tenantName, page, userName, spaces, spac
       {tab === "vagas" && <>
         <CompanyVerifiedNotice tenantId={tenantId} onGo={tabs.includes("verification") ? () => go("verification") : undefined} />
         <CompanyOpportunities tenantId={tenantId} /></>}
+      {tab === "reports" && <CompanyReports tenantId={tenantId} />}
       {tab === "attendance" && <CompanyAttendance tenantId={tenantId} canConfigure={isHr(role)} />}
       {tab === "people" && <EmployeeList tenantId={tenantId} canInvite={tabs.includes("import")} canEdit={isHr(role)} />}
       {tab === "import" && <ImportCsv tenantId={tenantId} onDone={() => go("people")} />}

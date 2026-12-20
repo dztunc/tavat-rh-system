@@ -75,3 +75,26 @@ def auth(token: str) -> dict:
 @pytest.fixture
 def h(tokens):
     return lambda name: auth(tokens[name])
+
+
+# Webhook de cobrança assíncrono (Fase 2, ADR-008): nos testes o endpoint não manda o job para o Redis (o worker em
+# Docker usa o mesmo Redis e o mesmo banco e disputaria o evento). O teste roda o job ele mesmo, como faria o worker.
+@pytest.fixture(autouse=True)
+def billing_queue_local(monkeypatch):
+    from app.routers import billing
+    sent: list[tuple] = []
+
+    async def fake_enqueue(job, *args, defer_s=None):
+        sent.append((job, *args))
+        return True
+    monkeypatch.setattr(billing, "enqueue", fake_enqueue)
+    return sent
+
+
+async def post_webhook(client, body: dict, token: str):
+    """Manda o webhook e, se ele foi aceito para processar, roda o job do worker. Devolve (resposta, resultado)."""
+    from app.routers import billing
+    r = await client.post("/billing/webhook/asaas", json=body, headers={"asaas-access-token": token})
+    if r.status_code != 200 or r.json().get("result") != billing.RECEIVED:
+        return r, (r.json().get("result") if r.status_code == 200 else None)
+    return r, await billing.run_event(body["id"])

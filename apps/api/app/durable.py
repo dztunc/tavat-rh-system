@@ -32,6 +32,7 @@ class Queue:
     max_backoff_s: int = 3600
     min_age_s: int = 0              # a recuperação ignora linhas mais novas (o caminho rápido ainda vai pegar)
     max_age: timedelta | None = None  # mais velha que isso não é mais tentada (ex.: código que já expirou)
+    created_col: str = "created_at"   # coluna com a data de entrada na fila
 
 
 def backoff_s(q: Queue, attempts: int) -> int:
@@ -58,7 +59,7 @@ async def claim_one(conn, q: Queue, row_id) -> dict | None:
 
 async def claim_due(conn, q: Queue, limit: int = 50) -> list[dict]:
     """Reserva até `limit` linhas vencidas (recuperação)."""
-    rows = await conn.fetch(_claim_sql(q, "created_at <= now() - $2::interval").format(limit="limit $3"),
+    rows = await conn.fetch(_claim_sql(q, f"{q.created_col} <= now() - $2::interval").format(limit="limit $3"),
                             q.lease, timedelta(seconds=q.min_age_s), limit)
     return [dict(r) for r in rows]
 
@@ -89,4 +90,4 @@ async def dead(conn, q: Queue, row_id, error: str) -> None:
 
 
 def expired(q: Queue, row: dict, now) -> bool:
-    return q.max_age is not None and row["created_at"] < now - q.max_age
+    return q.max_age is not None and row[q.created_col] < now - q.max_age

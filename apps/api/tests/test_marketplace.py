@@ -2,6 +2,8 @@
 
 import pytest
 
+from app import db
+
 from .conftest import TENANT_A, TENANT_B
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -27,6 +29,10 @@ async def test_cannot_apply_to_own_employer(client, h):
 async def test_full_cycle(client, h):
     rows = (await client.get(f"/tenants/{TENANT_A}/opportunities", headers=h("rh_a"))).json()
     opp = next(o for o in rows if o["title"] == "Vendedora para sábado")
+    # a vaga do seed é reaproveitada: desfaz a candidatura (e o trabalho) de uma execução anterior
+    async with db.system_tx() as conn:
+        await conn.execute("delete from engagements.engagements where opportunity_id = $1::uuid", opp["id"])
+        await conn.execute("delete from marketplace.applications where opportunity_id = $1::uuid", opp["id"])
 
     # A empresa vê a profissional como candidata compatível, sem dados pessoais completos
     d = (await client.get(f"/tenants/{TENANT_A}/opportunities/{opp['id']}", headers=h("rh_a"))).json()

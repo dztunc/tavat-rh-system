@@ -194,7 +194,7 @@ CHECKED = [
 ]
 
 
-def test_vocabulario_de_intermediacao():
+async def test_vocabulario_de_intermediacao():
     hits = []
     for rel in CHECKED:
         path = ROOT / rel

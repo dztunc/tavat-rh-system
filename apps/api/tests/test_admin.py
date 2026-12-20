@@ -2,6 +2,9 @@
 
 import pytest
 
+from app import db
+
+from . import fresh
 from .conftest import TENANT_B
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -28,9 +31,10 @@ async def test_backoffice_cannot_read_employees(client, h):
 
 
 async def test_create_tenant_and_subscription(client, h):
+    admin_cpf = fresh.cpf()
     r = await client.post("/admin/tenants", headers=h("tavat"), json={
-        "name": "Cliente Backoffice", "cnpj": "45.997.418/0001-53", "city": "Goiânia", "state": "GO",
-        "admin_cpf": "56321223360", "admin_name": "Nina Ferreira", "plan_id": "starter", "seats": 30})
+        "name": "Cliente Backoffice", "cnpj": fresh.cnpj(masked=True), "city": "Goiânia", "state": "GO",
+        "admin_cpf": admin_cpf, "admin_name": "Nina Ferreira", "plan_id": "starter", "seats": 30})
     assert r.status_code == 201, r.text
     body = r.json()
     assert body["admin"] == "activation_code" and len(body["code"]) == 6
@@ -41,7 +45,7 @@ async def test_create_tenant_and_subscription(client, h):
     r = await client.patch(f"/admin/tenants/{tid}", headers=h("tavat"), json={"status": "suspended"})
     assert r.status_code == 200
     # O cliente ativa a conta com o código do backoffice e vira administrador da empresa
-    r = await client.post("/auth/activate", json={"cpf": "56321223360", "code": body["code"], "password": "senhaforte1"})
+    r = await client.post("/auth/activate", json={"cpf": admin_cpf, "code": body["code"], "password": "senhaforte1"})
     assert r.status_code == 200, r.text
 
 
@@ -51,13 +55,24 @@ async def test_plans_catalog_and_edit(client, h):
     assert ids[:2] == ["demo-48h", "poc-30d"] and len(ids) >= 5
     demo = rows[0]
     assert demo["max_employees"] == 20 and demo["duration_hours"] == 48
-    new = {"id": "demo-10", "name": "Demonstração 10 pessoas", "kind": "trial", "max_employees": 10,
+    pid = fresh.slug("teste")       # plano descartável: o catálogo real não acumula planos de teste
+    new = {"id": pid, "name": "Plano de teste", "kind": "trial", "max_employees": 10,
            "duration_hours": 48, "features": {"escala": True, "planejamento": True}}
+    try:
+        await _plan_cycle(client, h, new)
+    finally:
+        async with db.system_tx() as conn:
+            await conn.execute("delete from billing.plans where id = $1", pid)
+
+
+async def _plan_cycle(client, h, new):
+    pid = new["id"]
     assert (await client.post("/admin/plans", headers=h("tavat"), json=new)).status_code == 201
+    assert (await client.post("/admin/plans", headers=h("tavat"), json=new)).status_code == 409   # id repetido
     assert (await client.post("/admin/plans", headers=h("rh_a"), json={**new, "id": "x-1"})).status_code == 403
     bad = await client.post("/admin/plans", headers=h("tavat"), json={**new, "id": "demo-x", "duration_hours": None})
     assert bad.status_code == 422
-    r = await client.put("/admin/plans/demo-10", headers=h("tavat"), json={**new, "max_employees": 12})
+    r = await client.put(f"/admin/plans/{pid}", headers=h("tavat"), json={**new, "max_employees": 12})
     assert r.status_code == 200
     public = (await client.get("/onboarding/plans")).json()
     assert "poc-30d" not in [p["id"] for p in public]       # POC não é pública
@@ -68,12 +83,13 @@ async def test_demo_limit_enforced(client, h):
     plan = {"id": "demo-10", "name": "Demonstração 10 pessoas", "kind": "trial", "max_employees": 10,
             "duration_hours": 48, "features": {"escala": True, "planejamento": True}}
     assert (await client.put("/admin/plans/demo-10", headers=h("tavat"), json=plan)).status_code == 200
+    admin_cpf = fresh.cpf()
     r = await client.post("/admin/tenants", headers=h("tavat"), json={
-        "name": "Demo Limite", "cnpj": "11.222.333/0001-81", "admin_cpf": "663.923.321-54",
+        "name": "Demo Limite", "cnpj": fresh.cnpj(masked=True), "admin_cpf": admin_cpf,
         "admin_name": "Gestora Demo", "plan_id": "demo-10"})
     assert r.status_code == 201, r.text
     tid, code = r.json()["tenant_id"], r.json()["code"]
-    s = await client.post("/auth/activate", json={"cpf": "66392332154", "code": code, "password": "senhaforte1"})
+    s = await client.post("/auth/activate", json={"cpf": admin_cpf, "code": code, "password": "senhaforte1"})
     assert s.status_code == 200, s.text
     tok = {"Authorization": f"Bearer {s.json()['access_token']}"}
     ent = (await client.get(f"/tenants/{tid}/entitlements", headers=tok)).json()

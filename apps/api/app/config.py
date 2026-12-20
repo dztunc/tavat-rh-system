@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     email_from: str = "Tavat <nao-responda@tavat.com.br>"
 
     # Gateway de cobrança: asaas | simulated. Obrigatório fora do desenvolvimento; em produção só asaas com
-    # ASAAS_ENV=production, chave e token do webhook (app/payments.py, check_config).
+    # ASAAS_ENV=production, chave e token do webhook (app/financial/adapters/gateways/registry.py, check_config).
     billing_provider: str = ""
     # Cobrança pelo Asaas. sandbox | production.
     asaas_api_key: str = ""

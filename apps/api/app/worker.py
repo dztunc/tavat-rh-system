@@ -393,8 +393,8 @@ async def reprocess_billing_webhooks(ctx: dict) -> dict:
 
 async def startup(ctx: dict) -> None:
     from . import db
-    from .payments import check_config
-    check_config()                   # mesma regra da API: produção não roda com cobrança simulada
+    from .financial.adapters.gateways.registry import check_config
+    check_config()                  # mesma regra da API: produção não roda com cobrança simulada
     await db.open_pool()             # o processamento de cobrança usa o mesmo acesso ao banco da API
 
 

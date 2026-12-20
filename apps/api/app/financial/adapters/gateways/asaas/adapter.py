@@ -1,0 +1,98 @@
+"""Adaptador do Asaas para assinaturas (implementa ports.PaymentGateway)."""
+
+import hmac
+from collections.abc import Callable
+from datetime import date
+
+from .....config import Settings, get_settings
+from ....ports import WebhookEvent
+from . import mapper
+from .client import AsaasClient
+
+
+class AsaasGateway:
+    name = "asaas"
+    is_simulated = False
+
+    def __init__(self, settings: Callable[[], Settings] = get_settings, client: AsaasClient | None = None):
+        self._settings = settings
+        self.client = client or AsaasClient(settings)
+
+    @property
+    def environment(self) -> str:
+        return self._settings().asaas_env
+
+    # ------------------------------------------------------------ clientes
+    async def find_customer(self, external_reference: str) -> str | None:
+        row = await self.client.find_one("/customers", external_reference)
+        return row["id"] if row else None
+
+    async def create_customer(self, *, name: str, cpf_cnpj: str, email: str, external_reference: str) -> str:
+        out = await self.client.call("POST", "/customers", {
+            "name": name, "cpfCnpj": cpf_cnpj, "email": email, "externalReference": external_reference,
+            "notificationDisabled": False})
+        return out["id"]
+
+    async def update_customer(self, customer_id: str, *, name: str, cpf_cnpj: str, email: str) -> None:
+        await self.client.call("POST", f"/customers/{customer_id}", {"name": name, "cpfCnpj": cpf_cnpj, "email": email})
+
+    # ------------------------------------------------------------ assinaturas
+    async def find_subscription(self, external_reference: str) -> str | None:
+        row = await self.client.find_one("/subscriptions", external_reference)
+        return row["id"] if row else None
+
+    async def create_subscription(self, *, customer_id: str, value: float, billing_type: str, next_due: date,
+                                  description: str, external_reference: str) -> str:
+        out = await self.client.call("POST", "/subscriptions", {
+            "customer": customer_id, "billingType": billing_type, "value": round(value, 2),
+            "nextDueDate": next_due.isoformat(), "cycle": "MONTHLY", "description": description,
+            "externalReference": external_reference})
+        return out["id"]
+
+    async def update_subscription(self, subscription_id: str, *, value: float, billing_type: str,
+                                  description: str) -> None:
+        await self.client.call("POST", f"/subscriptions/{subscription_id}", {
+            "value": round(value, 2), "billingType": billing_type, "description": description,
+            "updatePendingPayments": True})
+
+    async def cancel_subscription(self, subscription_id: str) -> None:
+        await self.client.call("DELETE", f"/subscriptions/{subscription_id}")
+
+    # ------------------------------------------------------------ cobranças
+    def invoice_status(self, event: str, payment: dict) -> str:
+        return mapper.invoice_status(event, payment)
+
+    async def get_payment_status(self, payment_id: str) -> str | None:
+        return mapper.payment_status(await self.client.call("GET", f"/payments/{payment_id}"))
+
+    # ------------------------------------------------------------ nota fiscal
+    def fiscal_enabled(self) -> bool:
+        return bool(self._settings().asaas_nfse_service_code)
+
+    async def configure_invoice(self, subscription_id: str) -> None:
+        """Nota fiscal de serviço automática a cada pagamento. Repetir é seguro: o Asaas substitui a configuração."""
+        s = self._settings()
+        if not self.fiscal_enabled():
+            return
+        await self.client.call("POST", f"/subscriptions/{subscription_id}/invoiceSettings", {
+            "municipalServiceCode": s.asaas_nfse_service_code,
+            "municipalServiceName": s.asaas_nfse_service_name,
+            "effectiveDatePeriod": "ON_PAYMENT_CONFIRMATION",
+            "receivedOnly": True,
+            "observations": "Assinatura do sistema Tavat de escalas.",
+            "taxes": {"retainIss": False, "iss": s.asaas_nfse_iss, "cofins": 0, "csll": 0, "inss": 0, "ir": 0, "pis": 0},
+        })
+
+    # ------------------------------------------------------------ webhook
+    def verify_webhook(self, headers: dict[str, str]) -> bool:
+        """O Asaas manda o token configurado no painel no cabeçalho asaas-access-token."""
+        expected = self._settings().asaas_webhook_token
+        got = headers.get("asaas-access-token") or ""
+        return bool(expected) and hmac.compare_digest(got, expected)
+
+    def parse_webhook(self, body: dict) -> WebhookEvent | None:
+        payment = body.get("payment")
+        event = str(body.get("event", ""))
+        if not payment or not event.startswith("PAYMENT_"):
+            return None
+        return WebhookEvent(event_id=str(body.get("id") or f"{event}:{payment['id']}"), event=event, payment=payment)

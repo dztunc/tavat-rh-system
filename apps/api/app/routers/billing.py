@@ -7,9 +7,11 @@ Regras da Fase 0.5 do financeiro (docs/financial):
   estado atual no Asaas; sem confirmação, o estado não muda. Evento sem assinatura correspondente fica pendente e
   o worker tenta de novo (reprocess_billing_webhooks).
 - Carência (ADR-011): ao entrar em atraso, a assinatura recebe grace_until; banco e API só leem essa data.
+
+Fase 1: nada aqui conhece o Asaas. As chamadas passam pelos contratos de `financial.ports`, e o gateway vem do
+roteador: o configurado para operações novas, o de origem (coluna provider) para o que já existe.
 """
 
-import hmac
 import logging
 import secrets
 from datetime import date, timedelta
@@ -17,14 +19,18 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 import asyncpg
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
-from .. import payments, signups, staff
+from .. import signups, staff
 from ..auth import current_claims
 from ..billing import entitlements
 from ..config import get_settings
 from ..db import system_tx, user_tx
+from ..financial.adapters.gateways import registry
+from ..financial.adapters.gateways import router as gateways
+from ..financial.errors import GatewayError, GatewayUnavailable
+from ..financial.ports import PaymentGateway
 
 log = logging.getLogger("tavat.billing")
 router = APIRouter(tags=["billing"])
@@ -101,7 +107,7 @@ async def overview(tenant_id: UUID, claims: dict = Depends(current_claims)) -> d
         "plans": [{**dict(p), "price_per_employee": _f(p["price_per_employee"]), "min_monthly": _f(p["min_monthly"])}
                   for p in plans],
         "grace_days_left": grace_left,
-        "provider": payments.provider(),
+        "provider": gateways.current().name,
     }
 
 
@@ -128,11 +134,7 @@ def _doc(raw: str) -> str:
 
 
 # ---------------------------------------------------------------- operações no gateway (ADR-007)
-def _environment() -> str:
-    return "simulated" if payments.provider() == "simulated" else get_settings().asaas_env
-
-
-async def _op_start(op_id: UUID, tenant_id: UUID, operation: str, external_reference: str, *,
+async def _op_start(gw: PaymentGateway, op_id: UUID, tenant_id: UUID, operation: str, external_reference: str, *,
                     request: dict | None = None, subscription_id: UUID | None = None, actor: str | None = None) -> None:
     """Transação A: a intenção fica gravada antes de qualquer chamada externa."""
     async with system_tx() as conn:
@@ -141,7 +143,7 @@ async def _op_start(op_id: UUID, tenant_id: UUID, operation: str, external_refer
                 """insert into billing.provider_operations (id, tenant_id, provider, environment, operation,
                      subscription_id, external_reference, request, created_by)
                    values ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid)""",
-                op_id, tenant_id, payments.provider(), _environment(), operation, subscription_id, external_reference,
+                op_id, tenant_id, gw.name, gw.environment, operation, subscription_id, external_reference,
                 request or {}, actor)
         except asyncpg.UniqueViolationError:
             raise HTTPException(status.HTTP_409_CONFLICT,
@@ -157,15 +159,19 @@ async def _op_finish(op_id: UUID, st: str, *, external_id: str | None = None, er
                where id = $1""", op_id, st, external_id, (error or "")[:1000] or None)
 
 
-async def _gateway_op(tenant_id: UUID, operation: str, external_reference: str, call, *, op_id: UUID | None = None,
-                      request: dict | None = None, subscription_id: UUID | None = None, actor: str | None = None):
+async def _gateway_op(gw: PaymentGateway, tenant_id: UUID, operation: str, external_reference: str, call, *,
+                      op_id: UUID | None = None, request: dict | None = None, subscription_id: UUID | None = None,
+                      actor: str | None = None):
     op_id = op_id or uuid4()
-    await _op_start(op_id, tenant_id, operation, external_reference, request=request,
+    await _op_start(gw, op_id, tenant_id, operation, external_reference, request=request,
                     subscription_id=subscription_id, actor=actor)
     try:
         out = await call()
-    except payments.GatewayUnavailable:
+    except GatewayUnavailable:
         await _op_finish(op_id, "unknown", error="Sem resposta conclusiva do gateway; conciliar antes de repetir")
+        raise
+    except GatewayError as exc:
+        await _op_finish(op_id, "failed", error=exc.detail)
         raise
     except HTTPException as exc:
         await _op_finish(op_id, "failed", error=str(exc.detail))
@@ -177,13 +183,14 @@ async def _gateway_op(tenant_id: UUID, operation: str, external_reference: str, 
     return out
 
 
-async def _reconcile(tenant_id: UUID, operation: str) -> str | None:
+async def _reconcile(gw: PaymentGateway, tenant_id: UUID, operation: str) -> str | None:
     """Antes de criar de novo: resolve a operação anterior em andamento ou de resultado desconhecido.
 
-    Devolve o id externo se a operação anterior chegou a acontecer no gateway (e deve ser adotada)."""
+    A consulta vai ao gateway em que a operação foi feita. Devolve o id externo só se ela aconteceu no mesmo
+    gateway que vai ser usado agora (e deve ser adotada)."""
     async with system_tx() as conn:
         op = await conn.fetchrow(
-            """select id, status, external_reference, updated_at > now() - $3::interval as fresh
+            """select id, status, provider, external_reference, updated_at > now() - $3::interval as fresh
                from billing.provider_operations
                where tenant_id = $1 and operation = $2 and status in ('pending', 'unknown')""",
             tenant_id, operation, STALE_PENDING)
@@ -192,63 +199,73 @@ async def _reconcile(tenant_id: UUID, operation: str) -> str | None:
     if op["status"] == "pending" and op["fresh"]:
         raise HTTPException(status.HTTP_409_CONFLICT,
                             "Já existe uma contratação em andamento para esta empresa. Aguarde alguns instantes.")
-    find = payments.find_customer if operation == "create_customer" else payments.find_subscription
+    origin = gateways.for_record(op["provider"])
+    find = origin.find_customer if operation == "create_customer" else origin.find_subscription
     found = await find(op["external_reference"])           # GatewayUnavailable: continua desconhecido (503)
     if found:
         await _op_finish(op["id"], "succeeded", external_id=found)
-        log.info("conciliação: %s %s adotada (%s)", operation, op["id"], found)
+        log.info("conciliação: %s %s adotada (%s em %s)", operation, op["id"], found, origin.name)
     else:
         await _op_finish(op["id"], "failed", error="Não encontrada no gateway na conciliação")
+    if found and origin.name != gw.name:
+        log.warning("conciliação: %s %s existe em %s, mas o gateway agora é %s; não adotada",
+                    operation, found, origin.name, gw.name)
+        return None
     return found
 
 
 async def _ensure_customer(tenant_id: UUID, info: BillingInfo, actor: str | None = None) -> str:
+    """Cliente da empresa no gateway configurado. Cliente de outro gateway (troca de gateway) dá lugar a um novo."""
+    gw = gateways.current()
     doc = _doc(info.cpf_cnpj)
     async with system_tx() as conn:
-        cur = await conn.fetchrow("select provider_customer_id from billing.customers where tenant_id = $1", tenant_id)
-    if cur:
+        cur = await conn.fetchrow("select provider, provider_customer_id from billing.customers where tenant_id = $1",
+                                  tenant_id)
+    if cur and gateways.for_record(cur["provider"]).name == gw.name:
         cid = cur["provider_customer_id"]
-        await _gateway_op(tenant_id, "update_customer", str(tenant_id), actor=actor, request={"customer": cid},
-                          call=lambda: payments.update_customer(cid, name=info.billing_name, cpf_cnpj=doc, email=info.email))
+        await _gateway_op(gw, tenant_id, "update_customer", str(tenant_id), actor=actor, request={"customer": cid},
+                          call=lambda: gw.update_customer(cid, name=info.billing_name, cpf_cnpj=doc, email=info.email))
         async with system_tx() as conn:
             await conn.execute("""update billing.customers set billing_name = $2, cpf_cnpj = $3, email = $4, updated_at = now()
                                   where tenant_id = $1""", tenant_id, info.billing_name, doc, info.email)
         return cid
-    # O cliente do Asaas leva o id da empresa como externalReference: achar antes de criar torna a criação idempotente.
-    cid = await _reconcile(tenant_id, "create_customer")
+    # O cliente leva o id da empresa como externalReference: achar antes de criar torna a criação idempotente.
+    cid = await _reconcile(gw, tenant_id, "create_customer")
 
     async def create() -> str:
-        return (await payments.find_customer(str(tenant_id))
-                or await payments.create_customer(name=info.billing_name, cpf_cnpj=doc, email=info.email,
-                                                  external_reference=str(tenant_id)))
+        return (await gw.find_customer(str(tenant_id))
+                or await gw.create_customer(name=info.billing_name, cpf_cnpj=doc, email=info.email,
+                                            external_reference=str(tenant_id)))
     if not cid:
-        cid = await _gateway_op(tenant_id, "create_customer", str(tenant_id), create, actor=actor)
+        cid = await _gateway_op(gw, tenant_id, "create_customer", str(tenant_id), create, actor=actor)
     async with system_tx() as conn:
         await conn.execute(
             """insert into billing.customers (tenant_id, provider, provider_customer_id, billing_name, cpf_cnpj, email)
                values ($1, $2, $3, $4, $5, $6)
-               on conflict (tenant_id) do update set provider_customer_id = excluded.provider_customer_id,
+               on conflict (tenant_id) do update set provider = excluded.provider,
+                 provider_customer_id = excluded.provider_customer_id,
                  billing_name = excluded.billing_name, cpf_cnpj = excluded.cpf_cnpj, email = excluded.email,
-                 updated_at = now()""", tenant_id, payments.provider(), cid, info.billing_name, doc, info.email)
+                 updated_at = now()""", tenant_id, gw.name, cid, info.billing_name, doc, info.email)
     return cid
 
 
-async def _orphan_subscription(tenant_id: UUID) -> str | None:
+async def _orphan_subscription(gw: PaymentGateway, tenant_id: UUID) -> str | None:
     """Assinatura criada no gateway cuja gravação local não aconteceu (o processo caiu entre as transações)."""
     async with system_tx() as conn:
         return await conn.fetchval(
             """select o.external_id from billing.provider_operations o
                where o.tenant_id = $1 and o.operation = 'create_subscription' and o.status = 'succeeded'
-                 and o.external_id is not null
+                 and o.provider = $2 and o.external_id is not null
                  and not exists (select 1 from billing.subscriptions s where s.provider_subscription_id = o.external_id)
-               order by o.created_at desc limit 1""", tenant_id)
+               order by o.created_at desc limit 1""", tenant_id, gw.name)
 
 
 async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, negotiated: float | None = None,
                         actor: str | None = None) -> dict:
-    """Liga a assinatura paga ao Asaas: cria ou atualiza o cliente e a assinatura recorrente mensal.
+    """Liga a assinatura paga ao gateway configurado: cria ou atualiza o cliente e a assinatura recorrente mensal.
 
     Nenhuma chamada ao gateway acontece dentro de transação do banco."""
+    gw = gateways.current()
     value = monthly_value(plan, seats, negotiated)
     customer_id = await _ensure_customer(tenant_id, info, actor)
     desc = f"Tavat {plan['name']} · {seats} colaboradores"
@@ -256,32 +273,43 @@ async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, ne
     values = {"value": value, "billing_type": info.billing_type, "description": desc}
     async with system_tx() as conn:
         sub = await conn.fetchrow(
-            "select id, provider_subscription_id from billing.subscriptions where tenant_id = $1 and status <> 'cancelled'",
-            tenant_id)
-    psid = sub["provider_subscription_id"] if sub else None
-    if not psid:
-        psid = await _reconcile(tenant_id, "create_subscription") or await _orphan_subscription(tenant_id)
-        if psid:                                      # adotada: alinha valores com o que foi contratado agora
-            await _gateway_op(tenant_id, "update_subscription", psid, actor=actor, request=values,
-                              call=lambda: payments.update_subscription(psid, value=value, billing_type=info.billing_type,
-                                                                        description=desc))
-    if psid and sub and sub["provider_subscription_id"]:
-        await _gateway_op(tenant_id, "update_subscription", psid, actor=actor, request=values,
+            """select id, provider, provider_subscription_id from billing.subscriptions
+               where tenant_id = $1 and status <> 'cancelled'""", tenant_id)
+    existing = sub["provider_subscription_id"] if sub else None
+    if existing and gateways.for_record(sub["provider"]).name != gw.name:
+        # Troca de gateway: a assinatura antiga é encerrada no gateway de origem e nasce outra no atual.
+        old, old_id = gateways.for_record(sub["provider"]), existing
+        try:
+            await _gateway_op(old, tenant_id, "cancel_subscription", old_id, subscription_id=sub["id"], actor=actor,
+                              call=lambda: old.cancel_subscription(old_id))
+        except (GatewayError, HTTPException) as exc:
+            log.warning("assinatura %s em %s não foi encerrada: %s", old_id, old.name, getattr(exc, "detail", exc))
+        existing = None
+
+    if existing:
+        psid = existing
+        await _gateway_op(gw, tenant_id, "update_subscription", psid, actor=actor, request=values,
                           subscription_id=sub["id"],
-                          call=lambda: payments.update_subscription(psid, value=value, billing_type=info.billing_type,
-                                                                    description=desc))
-    elif not psid:
-        op_id = uuid4()
-        ref = f"tavat-sub-{op_id}"
-        psid = await _gateway_op(
-            tenant_id, "create_subscription", ref, op_id=op_id, actor=actor,
-            request={**values, "next_due": first_due.isoformat()}, subscription_id=sub["id"] if sub else None,
-            call=lambda: payments.create_subscription(customer_id=customer_id, value=value, billing_type=info.billing_type,
-                                                      next_due=first_due, description=desc, external_reference=ref))
+                          call=lambda: gw.update_subscription(psid, value=value, billing_type=info.billing_type,
+                                                              description=desc))
+    else:
+        psid = await _reconcile(gw, tenant_id, "create_subscription") or await _orphan_subscription(gw, tenant_id)
+        if psid:                                      # adotada: alinha valores com o que foi contratado agora
+            await _gateway_op(gw, tenant_id, "update_subscription", psid, actor=actor, request=values,
+                              call=lambda: gw.update_subscription(psid, value=value, billing_type=info.billing_type,
+                                                                  description=desc))
+        else:
+            op_id = uuid4()
+            ref = f"tavat-sub-{op_id}"
+            psid = await _gateway_op(
+                gw, tenant_id, "create_subscription", ref, op_id=op_id, actor=actor,
+                request={**values, "next_due": first_due.isoformat()}, subscription_id=sub["id"] if sub else None,
+                call=lambda: gw.create_subscription(customer_id=customer_id, value=value, billing_type=info.billing_type,
+                                                    next_due=first_due, description=desc, external_reference=ref))
 
     # DEC-FIN-B: o plano vigente não muda aqui. A contratação fica pendente até o pagamento confirmar
     # (_subscription_effect aplica). Quem não tem assinatura nasce "pending", sem acesso.
-    args = (plan["id"], seats, negotiated, value, payments.provider(), psid, info.billing_type, first_due)
+    args = (plan["id"], seats, negotiated, value, gw.name, psid, info.billing_type, first_due)
     async with system_tx() as conn:
         sub = await conn.fetchrow(
             "select id from billing.subscriptions where tenant_id = $1 and status <> 'cancelled' for update", tenant_id)
@@ -300,27 +328,27 @@ async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, ne
                 tenant_id, *args)
         await conn.execute("""update billing.provider_operations set subscription_id = $2
                               where tenant_id = $1 and external_id = $3 and subscription_id is null""", tenant_id, sid, psid)
-        if payments.provider() == "simulated" and not await conn.fetchval(
-                "select 1 from billing.invoices where subscription_id = $1", sid):
-            # Sem Asaas: cria a primeira fatura localmente para a tela e os testes terem o que mostrar.
+        if gw.is_simulated and not await conn.fetchval(
+                "select 1 from billing.invoices where subscription_id = $1 and provider = $2", sid, gw.name):
+            # Sem dinheiro de verdade: cria a primeira fatura localmente para a tela e os testes terem o que mostrar.
             await conn.execute(
                 """insert into billing.invoices (tenant_id, subscription_id, provider, provider_payment_id, description,
                      amount, due_date, status, billing_type)
-                   values ($1, $2, 'simulated', $3, $4, $5, $6, 'pending', $7)""",
-                tenant_id, sid, f"sim_pay_{secrets.token_hex(6)}", desc, value, first_due, info.billing_type)
+                   values ($1, $2, $3, $4, $5, $6, $7, 'pending', $8)""",
+                tenant_id, sid, gw.name, f"sim_pay_{secrets.token_hex(6)}", desc, value, first_due, info.billing_type)
         waiting = await conn.fetch(
             "select id from billing.webhook_events where processed_at is null and payload ->> 'subscription' = $1", psid)
 
     # Configuração fiscal: operação própria. Se falhar, a assinatura continua e a falha fica registrada para refazer.
-    if payments.invoice_settings_enabled():
+    if gw.fiscal_enabled():
         try:
-            await _gateway_op(tenant_id, "configure_invoice", psid, subscription_id=sid, actor=actor,
-                              call=lambda: payments.configure_invoice(psid))
-        except HTTPException as exc:
-            log.warning("configuração fiscal da assinatura %s falhou: %s", sid, exc.detail)
+            await _gateway_op(gw, tenant_id, "configure_invoice", psid, subscription_id=sid, actor=actor,
+                              call=lambda: gw.configure_invoice(psid))
+        except (GatewayError, HTTPException) as exc:
+            log.warning("configuração fiscal da assinatura %s falhou: %s", sid, getattr(exc, "detail", exc))
     for w in waiting:                                  # webhooks que chegaram antes da gravação local
         await process_event(w["id"])
-    return {"monthly_value": value, "first_due_date": first_due.isoformat(), "provider": payments.provider()}
+    return {"monthly_value": value, "first_due_date": first_due.isoformat(), "provider": gw.name}
 
 
 @router.post("/tenants/{tenant_id}/billing/subscribe")
@@ -418,7 +446,8 @@ async def process_event(event_id: str) -> str:
         if ev["processed_at"] is not None:
             return "repetido"
         payment, event = ev["payload"], ev["event"]
-        target = "cancelled" if event == "PAYMENT_DELETED" else payments.PAYMENT_STATUS.get(payment.get("status", ""), "pending")
+        gw = gateways.for_record(ev["provider"])       # o gateway que mandou o evento traduz o status
+        target = gw.invoice_status(event, payment)
         where = await _resolve(conn, payment)
         current = await conn.fetchval("select status from billing.invoices where provider_payment_id = $1", payment["id"])
         if where is None or where == WAITING:
@@ -432,9 +461,8 @@ async def process_event(event_id: str) -> str:
     verified = None
     if current is not None and target != current and target not in ALLOWED.get(current, set()):
         try:
-            remote = await payments.get_payment(payment["id"])
-            verified = payments.PAYMENT_STATUS.get(remote["status"]) if remote else None
-        except HTTPException as exc:
+            verified = await gw.get_payment_status(payment["id"])
+        except GatewayError as exc:
             log.warning("não foi possível confirmar a cobrança %s no gateway: %s", payment["id"], exc.detail)
 
     tenant_id, sub_id = where
@@ -526,16 +554,17 @@ async def apply_payment_event(event_id: str, event: str, payment: dict, provider
 
 
 @router.post("/billing/webhook/asaas", include_in_schema=False)
-async def asaas_webhook(request: Request, asaas_access_token: str | None = Header(None)) -> dict:
-    s = get_settings()
-    if not s.asaas_webhook_token or not hmac.compare_digest(asaas_access_token or "", s.asaas_webhook_token):
+async def asaas_webhook(request: Request) -> dict:
+    """Endereço configurado no painel do Asaas. Autenticação e leitura do evento ficam no adaptador."""
+    gw = registry.get("asaas")
+    if not gw.verify_webhook(dict(request.headers)):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token do webhook inválido")
     body = await request.json()
-    payment = body.get("payment")
-    if not payment or not str(body.get("event", "")).startswith("PAYMENT_"):
+    ev = gw.parse_webhook(body)
+    if ev is None:
         return {"ok": True, "ignored": body.get("event")}
-    event_id = str(body.get("id") or f"{body['event']}:{payment['id']}")
-    if not await record_event(event_id, body["event"], payment):
+    event_id = ev.event_id
+    if not await record_event(event_id, ev.event, ev.payment, gw.name):
         return {"ok": True, "result": "repetido"}
     try:
         result = await process_event(event_id)
@@ -570,7 +599,7 @@ async def reprocess_pending(limit: int = 100) -> dict:
 async def simulate(tenant_id: UUID, invoice_id: UUID, event: Literal["paid", "overdue"],
                    claims: dict = Depends(current_claims)) -> dict:
     """Só em desenvolvimento e modo simulado: marca uma fatura como paga ou vencida, como faria o webhook."""
-    if not get_settings().dev or payments.provider() != "simulated":
+    if not get_settings().dev or not gateways.current().is_simulated:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Não encontrado")
     async with user_tx(claims) as conn:
         await _require_billing(conn, tenant_id)

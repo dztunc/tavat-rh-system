@@ -1,11 +1,13 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from redis.asyncio import Redis
 
-from . import db, payments
+from . import db
+from .financial.adapters.gateways import registry as gateways
+from .financial.errors import GatewayError
 from .observability import init_sentry
 from .config import get_settings
 from .routers import (admin, admin_assistant, assistant, auth, billing, help, legal, marketplace, members, onboarding,
@@ -14,7 +16,7 @@ from .routers import (admin, admin_assistant, assistant, auth, billing, help, le
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    payments.check_config()          # em produção, não sobe com cobrança simulada ou mal configurada
+    gateways.check_config()          # em produção, não sobe com cobrança simulada ou mal configurada
     await db.open_pool()
     yield
     await db.close_pool()
@@ -57,6 +59,12 @@ app = FastAPI(
     lifespan=lifespan,
     root_path="/api",
 )
+
+
+@app.exception_handler(GatewayError)
+async def gateway_error(_: Request, exc: GatewayError) -> JSONResponse:
+    """Erro de gateway que chegou à rota: recusa = 502, sem resposta conclusiva = 503 (o cliente tenta depois)."""
+    return JSONResponse({"detail": exc.detail}, status_code=exc.http_status)
 
 SCALAR_HTML = """<!doctype html>
 <html lang="pt-BR">

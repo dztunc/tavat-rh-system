@@ -18,6 +18,19 @@ apps/api/app/financial/
 
 Os diretórios nascem conforme o uso, não todos de uma vez. Testes em `apps/api/tests/financial/`.
 
+### O que já existe (Fase 1)
+
+| Arquivo | Papel |
+|---|---|
+| `financial/errors.py` | `GatewayRejected` (recusou, nada criado: 502), `GatewayUnavailable` (resultado desconhecido: 503, conciliar antes de repetir), `UnknownGateway`. Sem FastAPI: o `main.py` converte em HTTP |
+| `financial/ports.py` | Contratos por capacidade: cliente, assinatura, consulta de cobrança, nota fiscal, webhook. `PaymentGateway` junta todos |
+| `adapters/gateways/asaas/` | `client.py` (HTTP, autenticação e classificação de erros; sem chave, nenhum pedido sai), `mapper.py` (único lugar com os status do Asaas), `adapter.py` |
+| `adapters/gateways/fake/` | FakeGateway: ids `sim_`, guarda em memória o que criou (a conciliação funciona como no Asaas), nunca em produção |
+| `adapters/gateways/registry.py` | Gateways conhecidos e regras de ambiente (`check_config`). Gateway novo = fábrica aqui + adaptador |
+| `adapters/gateways/router.py` | `current()` para operações novas; `for_record(provider)` para o que já existe. Troca de gateway: a assinatura antiga é encerrada no gateway de origem e nasce outra no atual |
+
+O `routers/billing.py` só fala com o roteador; rotas, tabelas e JSON não mudaram.
+
 ## Entidades e estados
 
 | Entidade | O que é | Estados |

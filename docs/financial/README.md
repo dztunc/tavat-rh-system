@@ -22,7 +22,7 @@ Eles não repetem o conteúdo das decisões, para as duas fontes não ficarem di
 |---|---|---|
 | 0. Documentação | Este diretório e a carga da central | Feito |
 | 0.5. Correções críticas | RISK-FIN-R1 a R8 | R1 a R8 resolvidos (`tests/financial/test_phase05.py`, `test_dec_fin_b.py`). R2 pela DEC-FIN-B: mudança de plano pendente até o pagamento |
-| 1. Desacoplamento | Contratos (`Protocol`), AsaasAdapter, FakeGateway, Registry e Router | — |
+| 1. Desacoplamento | Contratos (`Protocol`), AsaasAdapter, FakeGateway, Registry e Router | Feito (`app/financial/`, `tests/financial/test_phase1_gateways.py`) |
 | 2. Consistência | Fatura, pagamento e tentativa separados, referências externas, centavos, inbox, outbox e recuperação | — |
 | 3. Segurança e governança | Roles com privilégio mínimo, grants, ledger, conciliação, estornos e disputas, homologação | — |
 | 4. Evolução comercial | Preços e políticas versionados, portal financeiro, nota fiscal, Pix Automático | — |

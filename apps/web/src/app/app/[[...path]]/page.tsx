@@ -11,8 +11,8 @@ import { PlanBanner, Planner } from "@/components/planner";
 import { MySchedule, SchedulesPanel } from "@/components/schedules";
 import { PendingTerms, SecurityModal, type PendingLegal } from "@/components/account";
 import { BillingPanel, EmployeeEditModal, MembersPanel } from "@/components/company-admin";
-import { Tabs } from "@/components/ui";
 import { NotificationBell } from "@/components/notifications";
+import { Icon, PageHead, Shell, type NavGroup, type NavItem } from "@/components/shell";
 import { CompanyVerification, CompanyVerifiedNotice } from "@/components/verification";
 
 type Membership = { tenant_id: string; tenant_name: string; slug: string; role: Role };
@@ -111,6 +111,20 @@ export default function Home() {
     );
   }
 
+  // Empresa (admin, RH, gerente, TI, financeiro, compras, leitura): o mesmo esqueleto do backoffice, com menu
+  // lateral e endereço próprio por página. Colaborador e profissional seguem no layout pensado para o celular.
+  if (space.kind === "tenant" && space.membership!.role !== "employee") {
+    const m = space.membership!;
+    return (
+      <>
+        <CompanyShell key={space.key} role={m.role as Exclude<Role, "employee">} tenantId={m.tenant_id} tenantName={m.tenant_name}
+          page={path[0]} userName={me.profile.full_name} spaces={spaces} spaceKey={space.key} onSpace={choose}
+          onLogout={logout} onSecurity={() => setSecurity(true)} />
+        {security && <SecurityModal onClose={() => setSecurity(false)} />}
+      </>
+    );
+  }
+
   return (
     <>
       <header className="top">
@@ -135,7 +149,7 @@ export default function Home() {
       {security && <SecurityModal onClose={() => setSecurity(false)} />}
       <main className={space.kind === "pro" ? "wrap pro-wrap" : "wrap"}>
         {space.kind === "pro" ? <ProfessionalApp name={me.profile.full_name} start={path[0]} />
-          : <CompanyView key={space.key} role={space.membership!.role} tenantId={space.membership!.tenant_id} start={path[0]} />}
+          : <EmployeeView />}
       </main>
     </>
   );
@@ -143,53 +157,82 @@ export default function Home() {
 
 type CompanyTab = "planner" | "schedules" | "assistant" | "vagas" | "people" | "import" | "org" | "users" | "billing" | "verification";
 
-/* O que cada papel da empresa vê. Endereços diretos (/assinatura, /usuarios) abrem a aba, se o papel tiver. */
-const VIEWS: Record<Exclude<Role, "employee">, { title: string; tabs: [CompanyTab, string][] }> = {
-  tenant_admin: { title: "Painel da empresa", tabs: [["planner", "Planejamento 5x2"], ["schedules", "Escalas"], ["assistant", "Assistente"],
-    ["vagas", "Vagas"], ["people", "Colaboradores"], ["import", "Importar CSV"], ["org", "Estrutura"], ["users", "Usuários"], ["billing", "Assinatura"], ["verification", "Verificação"]] },
-  hr: { title: "Painel do RH", tabs: [["planner", "Planejamento 5x2"], ["schedules", "Escalas"], ["assistant", "Assistente"],
-    ["vagas", "Vagas"], ["people", "Colaboradores"], ["import", "Importar CSV"], ["org", "Estrutura"], ["users", "Usuários"]] },
-  manager: { title: "Minha equipe", tabs: [["schedules", "Escalas"], ["assistant", "Assistente"], ["vagas", "Vagas"], ["people", "Colaboradores"]] },
-  it: { title: "Administração (TI)", tabs: [["users", "Usuários"], ["org", "Estrutura"]] },
-  finance: { title: "Financeiro", tabs: [["billing", "Assinatura"]] },
-  buyer: { title: "Vagas", tabs: [["vagas", "Vagas"], ["schedules", "Escalas"]] },
-  viewer: { title: "Escalas", tabs: [["schedules", "Escalas"]] },
+/* Páginas da empresa: endereço, rótulo, ícone, grupo do menu e descrição. */
+const PAGES: Record<CompanyTab, { slug: string; label: string; icon: NavItem["icon"]; group: string; desc: string }> = {
+  planner: { slug: "planejamento", label: "Planejamento 5x2", icon: "grid", group: "ESCALA",
+    desc: "Compare os cenários da 5x2 e gere os rascunhos de escala da unidade." },
+  schedules: { slug: "escalas", label: "Escalas", icon: "cal", group: "ESCALA",
+    desc: "Rascunhos e escalas publicadas de cada equipe, com as regras da CLT conferidas." },
+  assistant: { slug: "assistente", label: "Assistente", icon: "spark", group: "ESCALA",
+    desc: "Peça ajustes na escala em português. Nada é publicado sem a sua revisão." },
+  people: { slug: "colaboradores", label: "Colaboradores", icon: "team", group: "EQUIPE",
+    desc: "Quem é da empresa, em que equipe está e se já tem acesso ao app." },
+  import: { slug: "importar", label: "Importar CSV", icon: "upload", group: "EQUIPE",
+    desc: "Traga os colaboradores de uma planilha." },
+  org: { slug: "estrutura", label: "Estrutura", icon: "tree", group: "EQUIPE",
+    desc: "Empresas, unidades, departamentos e equipes." },
+  vagas: { slug: "vagas", label: "Vagas", icon: "brief", group: "MARKETPLACE",
+    desc: "Trabalhos pontuais com profissionais autônomos verificados." },
+  verification: { slug: "verificacao", label: "Verificação", icon: "inbox", group: "MARKETPLACE",
+    desc: "Dados e documentos da empresa para publicar vagas no marketplace." },
+  users: { slug: "usuarios", label: "Usuários", icon: "user", group: "EMPRESA",
+    desc: "Quem acessa o painel e com qual papel." },
+  billing: { slug: "assinatura", label: "Assinatura", icon: "cash", group: "EMPRESA",
+    desc: "Plano, faturas e dados de cobrança." },
 };
-const PATH_TAB: Record<string, CompanyTab> = { verificacao: "verification", assinatura: "billing", usuarios: "users", colaboradores: "people", vagas: "vagas", escalas: "schedules" };
+const GROUP_ORDER = ["ESCALA", "EQUIPE", "MARKETPLACE", "EMPRESA"];
+const SLUG_TAB: Record<string, CompanyTab> = Object.fromEntries(
+  (Object.entries(PAGES) as [CompanyTab, (typeof PAGES)[CompanyTab]][]).map(([k, v]) => [v.slug, k]));
 
-function CompanyView({ role, tenantId, start }: { role: Role; tenantId: string; start?: string }) {
-  if (role === "employee") return <EmployeeView />;
-  const v = VIEWS[role] ?? VIEWS.viewer;
-  const wanted = start ? PATH_TAB[start] : undefined;
-  const initial = wanted && v.tabs.some(([k]) => k === wanted) ? wanted : v.tabs[0][0];
-  return (
-    <>
-      <h1>{v.title}</h1>
-      <CompanyTabs tenantId={tenantId} items={v.tabs} initial={initial} role={role} />
-    </>
-  );
-}
+/* O que cada papel da empresa vê. */
+const VIEWS: Record<Exclude<Role, "employee">, CompanyTab[]> = {
+  tenant_admin: ["planner", "schedules", "assistant", "people", "import", "org", "vagas", "verification", "users", "billing"],
+  hr: ["planner", "schedules", "assistant", "people", "import", "org", "vagas", "users"],
+  manager: ["schedules", "assistant", "people", "vagas"],
+  it: ["users", "org"],
+  finance: ["billing"],
+  buyer: ["vagas", "schedules"],
+  viewer: ["schedules"],
+};
 
-function CompanyTabs({ tenantId, items, initial, role }: { tenantId: string; items: readonly (readonly [CompanyTab, string])[]; initial: CompanyTab; role: Role }) {
-  const [tab, setTab] = useState<CompanyTab>(initial);
+function CompanyShell({ role, tenantId, tenantName, page, userName, spaces, spaceKey, onSpace, onLogout, onSecurity }: {
+  role: Exclude<Role, "employee">; tenantId: string; tenantName: string; page?: string; userName: string;
+  spaces: { key: string; label: string }[]; spaceKey: string; onSpace: (k: string) => void;
+  onLogout: () => void; onSecurity: () => void;
+}) {
+  const router = useRouter();
   const [openVersion, setOpenVersion] = useState<string | null>(null);
+  const tabs = VIEWS[role] ?? VIEWS.viewer;
+  const wanted = page ? SLUG_TAB[page] : undefined;
+  const tab: CompanyTab = wanted && tabs.includes(wanted) ? wanted : tabs[0];
+  const go = (t: CompanyTab) => router.push(`/${PAGES[t].slug}`);
+  const groups: NavGroup[] = GROUP_ORDER.map((g) => ({
+    label: g,
+    items: tabs.filter((t) => PAGES[t].group === g).map((t) => ({ href: `/${PAGES[t].slug}`, label: PAGES[t].label, icon: PAGES[t].icon })),
+  })).filter((g) => g.items.length);
+  const pg = PAGES[tab];
   return (
-    <>
+    <Shell product={tenantName} groups={groups} active={`/${pg.slug}`} crumb={pg.label}
+      user={{ name: userName, role: ROLE_LABEL[role] }} spaces={spaces} spaceKey={spaceKey} onSpace={onSpace} onLogout={onLogout}
+      actions={<>
+        <NotificationBell onNavigate={(p) => router.push(p)} />
+        <button className="ib" onClick={onSecurity} title="Segurança da conta"><Icon name="user" /><span className="hide-sm">Segurança</span></button>
+      </>}>
+      <PageHead eyebrow={pg.group} title={pg.label} desc={pg.desc} />
       <PlanBanner tenantId={tenantId} />
-      <Tabs value={tab} onChange={setTab} items={items} />
       {tab === "planner" && <Planner tenantId={tenantId} />}
       {tab === "schedules" && <SchedulesPanel tenantId={tenantId} openVersion={openVersion} />}
-      {tab === "assistant" && <Assistant tenantId={tenantId} onOpenVersion={(id) => { setOpenVersion(id); setTab("schedules"); }} />}
+      {tab === "assistant" && <Assistant tenantId={tenantId} onOpenVersion={(id) => { setOpenVersion(id); go("schedules"); }} />}
       {tab === "vagas" && <>
-        <CompanyVerifiedNotice tenantId={tenantId} onGo={items.some(([k]) => k === "verification") ? () => setTab("verification") : undefined} />
+        <CompanyVerifiedNotice tenantId={tenantId} onGo={tabs.includes("verification") ? () => go("verification") : undefined} />
         <CompanyOpportunities tenantId={tenantId} /></>}
-      {tab === "people" && <EmployeeList tenantId={tenantId} canInvite={items.some(([k]) => k === "import")} canEdit={isHr(role)} />}
-      {tab === "import" && <ImportCsv tenantId={tenantId} onDone={() => setTab("people")} />}
+      {tab === "people" && <EmployeeList tenantId={tenantId} canInvite={tabs.includes("import")} canEdit={isHr(role)} />}
+      {tab === "import" && <ImportCsv tenantId={tenantId} onDone={() => go("people")} />}
       {tab === "org" && <OrgTree tenantId={tenantId} />}
       {tab === "users" && <MembersPanel tenantId={tenantId} />}
       {tab === "billing" && <BillingPanel tenantId={tenantId} dev={isDev()} />}
       {tab === "verification" && <CompanyVerification tenantId={tenantId} />}
-    </>
+    </Shell>
   );
 }
 

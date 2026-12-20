@@ -15,7 +15,7 @@ verificação.
 
 ## Empresa
 
-Quem faz: o **admin da empresa**, na aba **Verificação** do painel (ou em `/verificacao`).
+Quem faz: o **admin da empresa**, no menu **Verificação** do painel (ou em `/verificacao`).
 
 1. **Consultar o CNPJ.** A Tavat busca os dados na Receita Federal: razão social, situação cadastral, atividade e quadro
    de sócios. Só CNPJ com situação **ATIVA** é aceito.

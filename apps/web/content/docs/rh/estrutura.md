@@ -19,7 +19,7 @@ Empresa (cliente Tavat)
             └── Equipe (ex.: Caixas)  ← a escala é sempre por equipe
 ```
 
-A aba **Estrutura** do Painel do RH mostra essa árvore com o número de colaboradores ativos em cada nível.
+A página **Estrutura** mostra essa árvore com o número de colaboradores ativos em cada nível.
 
 ## Como cada nível é criado hoje
 
@@ -35,7 +35,7 @@ CNPJ pelo app. Por enquanto, use o CSV ou peça à equipe Tavat.
 
 ## Colaboradores
 
-A aba **Colaboradores** lista as pessoas com busca por nome, CPF ou matrícula e filtro por equipe. Os status são
+A página **Colaboradores** lista as pessoas com busca por nome, CPF ou matrícula e filtro por equipe. Os status são
 **ativo**, **afastado** e **desligado**.
 
 :::planejado

@@ -244,6 +244,9 @@ async def apply_payment_event(conn, event_id: str, event: str, payment: dict, pr
 async def asaas_webhook(request: Request, asaas_access_token: str | None = Header(None)) -> dict:
     s = get_settings()
     if not s.asaas_webhook_token or not hmac.compare_digest(asaas_access_token or "", s.asaas_webhook_token):
+        # Só o tamanho, nunca o valor: ajuda a achar token colado com espaço ou cortado no painel do Asaas.
+        log.warning("webhook Asaas recusado: token recebido com %d caracteres, esperado %d; cabeçalhos: %s",
+                    len(asaas_access_token or ""), len(s.asaas_webhook_token or ""), sorted(request.headers.keys()))
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token do webhook inválido")
     body = await request.json()
     payment = body.get("payment")

@@ -33,3 +33,11 @@ def to_reais(cents: int | None) -> float | None:
 def apply_bps(cents: int, bps: int) -> int:
     """Percentual em basis points sobre um valor em centavos, com arredondamento de meio para cima."""
     return int((Decimal(int(cents)) * int(bps) / 10000).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def prorate(cents: int, part: int, whole: int) -> int:
+    """Parte proporcional (part/whole) de um valor, com arredondamento de meio para cima. Ex.: dias restantes do mês."""
+    if whole <= 0:
+        raise ValueError("o total precisa ser positivo")
+    part = max(0, min(part, whole))
+    return int((Decimal(int(cents)) * part / whole).quantize(Decimal(1), rounding=ROUND_HALF_UP))

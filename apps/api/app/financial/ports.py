@@ -1,8 +1,8 @@
 """Contratos com os gateways de pagamento, separados por capacidade (ADR-002).
 
 O domínio só conhece estes contratos. Um gateway novo é um adaptador que os implementa e se registra em
-`adapters/gateways/registry.py`; nada no billing muda. Valores ainda em reais (float): a troca para centavos é da
-Fase 2 (ADR-005).
+`adapters/gateways/registry.py`; nada no billing muda. Valores sempre em centavos (int, ADR-005); cada adaptador
+converte para o formato do seu gateway.
 
 Erros: GatewayRejected (recusou, nada criado) e GatewayUnavailable (resultado desconhecido: conciliar pelo
 externalReference antes de repetir), de `financial.errors`.
@@ -22,6 +22,14 @@ class WebhookEvent:
     event_id: str            # único por evento no gateway (reentrega mantém o id)
     event: str               # nome do evento no gateway (ex.: PAYMENT_RECEIVED)
     payment: dict            # cobrança no formato do gateway (guardado como veio)
+
+
+@dataclass(frozen=True)
+class Charge:
+    """Cobrança avulsa criada no gateway."""
+    id: str
+    invoice_url: str | None = None
+    bank_slip_url: str | None = None
 
 
 @runtime_checkable
@@ -59,6 +67,19 @@ class PaymentQueryPort(Protocol):
 
 
 @runtime_checkable
+class ChargePort(Protocol):
+    """Cobrança avulsa, fora da assinatura (DEC-FIN-F: diferença de upgrade; DEC-PONTO-A: add-on)."""
+
+    async def find_charge(self, external_reference: str) -> Charge | None:
+        """Conciliação: cobrança criada com este externalReference, se existir."""
+
+    async def create_charge(self, *, customer_id: str, value_cents: int, billing_type: str, due: date,
+                            description: str, external_reference: str) -> Charge: ...
+
+    async def cancel_charge(self, charge_id: str) -> None: ...
+
+
+@runtime_checkable
 class FiscalPort(Protocol):
     def fiscal_enabled(self) -> bool:
         """Nota fiscal automática configurada para este gateway?"""
@@ -77,7 +98,7 @@ class WebhookPort(Protocol):
 
 
 @runtime_checkable
-class PaymentGateway(CustomerPort, SubscriptionPort, PaymentQueryPort, FiscalPort, WebhookPort, Protocol):
+class PaymentGateway(CustomerPort, SubscriptionPort, PaymentQueryPort, ChargePort, FiscalPort, WebhookPort, Protocol):
     """Gateway completo para assinaturas. `name` é o valor gravado na coluna provider dos registros."""
 
     name: str

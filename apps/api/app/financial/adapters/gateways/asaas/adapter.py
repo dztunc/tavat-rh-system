@@ -6,7 +6,7 @@ from datetime import date
 
 from .....config import Settings, get_settings
 from ....money import to_reais
-from ....ports import WebhookEvent
+from ....ports import Charge, WebhookEvent
 from . import mapper
 from .client import AsaasClient
 
@@ -58,6 +58,24 @@ class AsaasGateway:
 
     async def cancel_subscription(self, subscription_id: str) -> None:
         await self.client.call("DELETE", f"/subscriptions/{subscription_id}")
+
+    # ------------------------------------------------------------ cobranças avulsas
+    @staticmethod
+    def _charge(row: dict) -> Charge:
+        return Charge(row["id"], row.get("invoiceUrl"), row.get("bankSlipUrl"))
+
+    async def find_charge(self, external_reference: str) -> Charge | None:
+        row = await self.client.find_one("/payments", external_reference)
+        return self._charge(row) if row else None
+
+    async def create_charge(self, *, customer_id: str, value_cents: int, billing_type: str, due: date,
+                            description: str, external_reference: str) -> Charge:
+        return self._charge(await self.client.call("POST", "/payments", {
+            "customer": customer_id, "billingType": billing_type, "value": to_reais(value_cents),
+            "dueDate": due.isoformat(), "description": description, "externalReference": external_reference}))
+
+    async def cancel_charge(self, charge_id: str) -> None:
+        await self.client.call("DELETE", f"/payments/{charge_id}")
 
     # ------------------------------------------------------------ cobranças
     def invoice_status(self, event: str, payment: dict) -> str:

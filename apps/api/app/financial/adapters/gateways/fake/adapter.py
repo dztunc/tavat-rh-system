@@ -21,6 +21,7 @@ class FakeGateway:
         self.customers: dict[str, str] = {}          # externalReference -> id
         self.subscriptions: dict[str, str] = {}
         self.charges: dict[str, Charge] = {}
+        self.refunds: dict[str, list[int]] = {}      # cobrança -> estornos concluídos, em centavos
         self.calls: list[tuple[str, dict]] = []      # o que foi pedido (útil nos testes)
 
     @staticmethod
@@ -72,6 +73,24 @@ class FakeGateway:
 
     async def cancel_charge(self, charge_id: str) -> None:
         self.calls.append(("cancel_charge", {"charge_id": charge_id}))
+
+    # ------------------------------------------------------------ estornos
+    def refund_blocked(self, billing_type: str | None) -> str | None:
+        return None                                   # simulação: qualquer forma de pagamento
+
+    async def refund_charge(self, charge_id: str, *, value_cents: int, description: str) -> None:
+        """Estorno simulado: concluído na hora (o billing manda o evento simulado pelo mesmo caminho do webhook)."""
+        self.calls.append(("refund_charge", {"charge_id": charge_id, "value_cents": value_cents}))
+        self.refunds.setdefault(charge_id, []).append(value_cents)
+
+    async def refunded_cents(self, charge_id: str) -> int | None:
+        return sum(self.refunds[charge_id]) if charge_id in self.refunds else None
+
+    def is_refund_event(self, event: str) -> bool:
+        return event in mapper.REFUND_EVENTS
+
+    def refund_denied(self, event: str, payment: dict) -> str | None:
+        return mapper.refund_denied(event, payment)
 
     # ------------------------------------------------------------ cobranças
     def invoice_status(self, event: str, payment: dict) -> str:

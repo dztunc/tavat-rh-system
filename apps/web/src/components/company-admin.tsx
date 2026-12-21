@@ -208,7 +208,8 @@ type Plan = { id: string; name: string; description: string | null; price_per_em
   features: Record<string, boolean | string> };
 type Invoice = { id: string; description: string | null; amount: number; due_date: string; status: string;
   billing_type: string | null; invoice_url: string | null; bank_slip_url: string | null; paid_at: string | null;
-  fiscal_invoice_url: string | null };
+  fiscal_invoice_url: string | null; refunded: number };
+const payable = (st: string) => st === "pending" || st === "overdue";
 // DEC-FIN-F: diferença proporcional do upgrade, cobrada à parte; paga, o plano novo vale na hora.
 type UpgradeCharge = { invoice_id: string; amount: number; due_date: string; status: string; invoice_url: string | null };
 type Billing = {
@@ -301,12 +302,13 @@ export function BillingPanel({ tenantId, dev }: { tenantId: string; dev?: boolea
                   <td className="small">{i.description ?? "Mensalidade Tavat"}</td>
                   <td>{brl(i.amount)}</td>
                   <td><span className={`tag ${INV[i.status]?.[1]}`}>{INV[i.status]?.[0] ?? i.status}</span>
-                    {i.paid_at && <span className="muted small"> em {new Date(i.paid_at).toLocaleDateString("pt-BR")}</span>}</td>
+                    {i.paid_at && <span className="muted small"> em {new Date(i.paid_at).toLocaleDateString("pt-BR")}</span>}
+                    {i.status === "paid" && i.refunded > 0 && <><br /><span className="muted small">{brl(i.refunded)} devolvido</span></>}</td>
                   <td className="row" style={{ flexWrap: "nowrap", justifyContent: "flex-end" }}>
-                    {i.invoice_url && i.status !== "paid" && <a className="btn sm" href={i.invoice_url} target="_blank" rel="noreferrer">Pagar</a>}
-                    {i.bank_slip_url && i.status !== "paid" && <a className="btn ghost sm" href={i.bank_slip_url} target="_blank" rel="noreferrer">Boleto</a>}
+                    {i.invoice_url && payable(i.status) && <a className="btn sm" href={i.invoice_url} target="_blank" rel="noreferrer">Pagar</a>}
+                    {i.bank_slip_url && payable(i.status) && <a className="btn ghost sm" href={i.bank_slip_url} target="_blank" rel="noreferrer">Boleto</a>}
                     {i.fiscal_invoice_url && <a className="btn ghost sm" href={i.fiscal_invoice_url} target="_blank" rel="noreferrer">Nota fiscal</a>}
-                    {dev && b.data!.provider === "simulated" && i.status !== "paid" && (
+                    {dev && b.data!.provider === "simulated" && payable(i.status) && (
                       <>
                         <button className="btn ghost sm" onClick={() => simulate(i, "paid")} title="Só no ambiente de teste">Simular pagamento</button>
                         <button className="btn ghost sm" onClick={() => simulate(i, "overdue")} title="Só no ambiente de teste">Simular atraso</button>

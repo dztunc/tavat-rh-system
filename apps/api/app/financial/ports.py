@@ -80,6 +80,27 @@ class ChargePort(Protocol):
 
 
 @runtime_checkable
+class RefundPort(Protocol):
+    """Estorno de uma cobrança paga, total ou parcial (Fase 3)."""
+
+    def refund_blocked(self, billing_type: str | None) -> str | None:
+        """Motivo para não estornar esta forma de pagamento pela API (ex.: boleto pede dados bancários de quem
+        pagou); None se dá para estornar."""
+
+    async def refund_charge(self, charge_id: str, *, value_cents: int, description: str) -> None:
+        """Pede o estorno. O dinheiro só conta como devolvido quando refunded_cents confirmar."""
+
+    async def refunded_cents(self, charge_id: str) -> int | None:
+        """Total já devolvido desta cobrança, confirmado no gateway; None se não dá para consultar."""
+
+    def is_refund_event(self, event: str) -> bool:
+        """Evento de estorno: depois dele o billing confere quanto já voltou."""
+
+    def refund_denied(self, event: str, payment: dict) -> str | None:
+        """Motivo, se o evento diz que o estorno em andamento foi negado."""
+
+
+@runtime_checkable
 class FiscalPort(Protocol):
     def fiscal_enabled(self) -> bool:
         """Nota fiscal automática configurada para este gateway?"""
@@ -98,7 +119,8 @@ class WebhookPort(Protocol):
 
 
 @runtime_checkable
-class PaymentGateway(CustomerPort, SubscriptionPort, PaymentQueryPort, ChargePort, FiscalPort, WebhookPort, Protocol):
+class PaymentGateway(CustomerPort, SubscriptionPort, PaymentQueryPort, ChargePort, RefundPort, FiscalPort, WebhookPort,
+                     Protocol):
     """Gateway completo para assinaturas. `name` é o valor gravado na coluna provider dos registros."""
 
     name: str

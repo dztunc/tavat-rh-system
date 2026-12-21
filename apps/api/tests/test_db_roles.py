@@ -19,7 +19,7 @@ APP_SCHEMAS = ["attendance", "audit", "availability", "billing", "engagements", 
                "verification", "workforce"]
 # Só a cobrança grava nestas (billing_tx). Tabela nova de dinheiro entra aqui e na migração.
 MONEY = ["billing.invoices", "billing.payment_attempts", "billing.payments", "billing.external_references",
-         "billing.provider_operations", "billing.customers", "billing.webhook_events"]
+         "billing.provider_operations", "billing.customers", "billing.webhook_events", "billing.refunds"]
 
 
 async def _denied(tx, sql: str, *args) -> bool:

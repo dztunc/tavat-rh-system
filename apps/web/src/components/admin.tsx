@@ -511,12 +511,87 @@ function StaffInvite({ roles, onClose }: { roles: { role: string; label: string 
 }
 
 type AdminInvoice = { id: string; tenant_id: string; tenant_name: string; description: string | null; amount: number;
-  due_date: string; status: string; billing_type: string | null; invoice_url: string | null; paid_at: string | null; provider: string };
+  due_date: string; status: string; billing_type: string | null; invoice_url: string | null; paid_at: string | null; provider: string;
+  refunded: number; refund_in_progress: boolean };
 const INV_ST: Record<string, [string, string]> = { pending: ["A vencer", "warn"], overdue: ["Vencida", "bad"], paid: ["Paga", "ok"],
   refunded: ["Estornada", ""], cancelled: ["Cancelada", ""] };
 
+type Refund = { id: string; amount: number; reason: string; origin: "tavat" | "gateway"; status: "pending" | "done" | "denied" | "failed";
+  error: string | null; requested_at: string; completed_at: string | null; requested_by_name: string | null };
+const REFUND_ST: Record<Refund["status"], [string, string]> = { pending: ["Aguardando o Asaas", "warn"], done: ["Devolvido", "ok"],
+  denied: ["Negado", "bad"], failed: ["Recusado", "bad"] };
+
+function InvoiceRefunds({ inv, canRefund, onClose }: { inv: AdminInvoice; canRefund: boolean; onClose: (changed: boolean) => void }) {
+  const d = useApi<{ paid: number | null; refunded: number; available: number; blocked: string | null; refunds: Refund[] }>(`/admin/billing/invoices/${inv.id}/refunds`);
+  const [amount, setAmount] = useState("");
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [changed, setChanged] = useState(false);
+  const pending = d.data?.refunds.some((r) => r.status === "pending");
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      const raw = amount.trim();
+      const value = raw ? Number(raw.includes(",") ? raw.replace(/\./g, "").replace(",", ".") : raw) : null;
+      if (value !== null && !(value > 0)) { setError("Valor inválido"); return; }
+      await api(`/admin/billing/invoices/${inv.id}/refunds`, { method: "POST",
+        body: JSON.stringify({ reason, ...(value !== null ? { amount: value } : {}) }) });
+      setAmount(""); setReason(""); setChanged(true);
+      await d.reload();
+    } catch (err) { setError(errMsg(err)); } finally { setBusy(false); }
+  }
+  return (
+    <Modal title={`Estornos · ${inv.tenant_name}`} onClose={() => onClose(changed)}>
+      {!d.data ? <p className="muted">{d.error || "Carregando…"}</p> : (
+        <>
+          <p className="small" style={{ marginBottom: 12 }}>Pago {brl(d.data.paid ?? 0)} · devolvido {brl(d.data.refunded)} · dá para estornar {brl(d.data.available)}</p>
+          {d.data.refunds.length > 0 && (
+            <table className="tbl">
+              <thead><tr><th>Pedido</th><th>Valor</th><th>Motivo</th><th>Situação</th></tr></thead>
+              <tbody>
+                {d.data.refunds.map((r) => (
+                  <tr key={r.id}>
+                    <td className="small">{new Date(r.requested_at).toLocaleDateString("pt-BR")}<br />
+                      <span className="muted">{r.origin === "gateway" ? "Feito no Asaas" : r.requested_by_name ?? "Equipe Tavat"}</span></td>
+                    <td>{brl(r.amount)}</td>
+                    <td className="small">{r.reason}</td>
+                    <td><span className={`tag ${REFUND_ST[r.status][1]}`}>{REFUND_ST[r.status][0]}</span>
+                      {r.error && <><br /><span className="muted small">{r.error}</span></>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {canRefund && inv.status === "paid" && d.data.available > 0 && d.data.blocked
+            && <p className="muted small" style={{ marginTop: 12 }}>{d.data.blocked}</p>}
+          {canRefund && inv.status === "paid" && d.data.available > 0 && !d.data.blocked && (pending
+            ? <p className="muted small">Há um estorno aguardando a confirmação do Asaas. Um novo pedido só depois dela.</p>
+            : (
+              <form onSubmit={save} style={{ marginTop: 12 }}>
+                <div className="two">
+                  <label className="field"><span className="lbl">Valor (vazio = {brl(d.data.available)})</span>
+                    <input className="input" inputMode="decimal" placeholder="0,00" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+                  <label className="field"><span className="lbl">Motivo</span>
+                    <input className="input" required minLength={5} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+                </div>
+                <p className="muted small">O pedido vai ao Asaas. O valor só conta como devolvido quando o Asaas confirmar.</p>
+                <Alert>{error}</Alert>
+                <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn" disabled={busy}>Pedir estorno</button></div>
+              </form>
+            ))}
+        </>
+      )}
+    </Modal>
+  );
+}
+
 function AdminInvoices() {
+  const can = useCan();
   const [st, setSt] = useState("");
+  const [open, setOpen] = useState<AdminInvoice | null>(null);
   const inv = useApi<AdminInvoice[]>(`/admin/billing/invoices${st ? `?status_=${st}` : ""}`);
   const rows = inv.data ?? [];
   const sum = (k: string) => rows.filter((r) => r.status === k).reduce((a, r) => a + r.amount, 0);
@@ -543,8 +618,15 @@ function AdminInvoices() {
                   <td>{fmtDate(r.due_date, { day: "2-digit", month: "2-digit", year: "numeric" })}</td>
                   <td>{brl(r.amount)}</td>
                   <td className="small">{r.billing_type ?? "—"}{r.provider === "simulated" && <span className="muted"> · teste</span>}</td>
-                  <td><span className={`tag ${INV_ST[r.status]?.[1]}`}>{INV_ST[r.status]?.[0] ?? r.status}</span></td>
-                  <td>{r.invoice_url && <a className="btn ghost sm" href={r.invoice_url} target="_blank" rel="noreferrer">Abrir</a>}</td>
+                  <td><span className={`tag ${INV_ST[r.status]?.[1]}`}>{INV_ST[r.status]?.[0] ?? r.status}</span>
+                    {r.status === "paid" && r.refunded > 0 && <><br /><span className="muted small">{brl(r.refunded)} devolvido</span></>}
+                    {r.refund_in_progress && <><br /><span className="muted small">estorno aguardando o Asaas</span></>}</td>
+                  <td className="row" style={{ flexWrap: "nowrap", justifyContent: "flex-end" }}>
+                    {r.invoice_url && <a className="btn ghost sm" href={r.invoice_url} target="_blank" rel="noreferrer">Abrir</a>}
+                    {(r.status === "paid" || r.status === "refunded") && (
+                      <button className="btn ghost sm" onClick={() => setOpen(r)}>
+                        {can("billing.refund") && r.status === "paid" ? "Estornar" : "Estornos"}</button>)}
+                  </td>
                 </tr>
               ))}
               {rows.length === 0 && <tr><td colSpan={6} className="muted">Nenhuma fatura.</td></tr>}
@@ -552,6 +634,8 @@ function AdminInvoices() {
           </table>
         )}
       </div>
+      {open && <InvoiceRefunds inv={open} canRefund={can("billing.refund")}
+        onClose={(changed) => { setOpen(null); if (changed) inv.reload(); }} />}
     </>
   );
 }

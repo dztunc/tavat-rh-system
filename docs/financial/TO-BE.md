@@ -119,11 +119,30 @@ Feito (Fase 2, etapa 4; migração `20261220220848_fatura_pagamento_tentativa`):
 |---|---|---|
 | `billing.invoices` | Fatura: a obrigação da empresa | Mesmos estados e mesmo JSON da tela |
 | `billing.payment_attempts` | Tentativa: a cobrança aberta num gateway para a fatura | Única por `(provider, external_id)`; uma fatura pode ter várias |
-| `billing.payments` | Pagamento: o dinheiro que entrou (`payment`) ou voltou (`refund`) | Imutável (gatilho); um de cada tipo por tentativa; guarda o webhook de origem |
+| `billing.payments` | Pagamento: o dinheiro que entrou (`payment`) ou voltou (`refund`) | Imutável (gatilho); um `payment` por tentativa e um `refund` por estorno confirmado (`refund_id`); guarda o webhook de origem |
 | `billing.external_references` | Id de cliente, assinatura e cobrança em cada gateway e ambiente | Só o backend lê; única fonte do id de cliente e assinatura no gateway (o mais recente vale) |
 
-O webhook grava fatura, tentativa e pagamento na mesma transação. Estorno parcial ainda não é tratado (Fase 3, com
-estornos e disputas).
+O webhook grava fatura, tentativa e pagamento na mesma transação.
+
+### Estornos (Fase 3, migração `20261221125404_estornos`)
+
+| Tabela | O que é | Regras |
+|---|---|---|
+| `billing.refunds` | Pedido de estorno de uma fatura paga, total ou parcial | Estados `pending`, `done`, `denied`, `failed`; um `pending` por fatura; origem `tavat` (pedido pelo backoffice) ou `gateway` (feito no painel do gateway); só a cobrança grava |
+
+- Só a equipe Tavat pede (`billing.refund`: owner e finance), em `POST /admin/billing/invoices/{id}/refunds`, com
+  valor (vazio = o que falta) e motivo obrigatório. O pedido é gravado antes da chamada e a chamada é uma operação
+  registrada (`refund_payment`, ADR-007).
+- Recusa do gateway: `failed` com o motivo. Sem resposta: continua `pending` até o webhook ou a conciliação.
+- Só conta como devolvido quando o gateway confirma. Depois de um evento de estorno, a Tavat consulta no gateway o
+  total já devolvido (no Asaas, `GET /payments/{id}/refunds`, só `DONE`) e acerta: o pedido em andamento vira `done`;
+  o que sobrar foi feito fora da Tavat e entra com origem `gateway`. Repetir o evento não duplica.
+- Negativa (`PAYMENT_REFUND_DENIED`): o pedido vira `denied` com o motivo do gateway.
+- A fatura continua `paid` com estorno parcial e só vira `refunded` quando o valor todo voltou, mesmo que o gateway
+  diga `REFUNDED` antes.
+- Boleto: o Asaas pede os dados bancários de quem pagou, então o estorno é feito no painel do Asaas e aparece aqui
+  sozinho pelo webhook. Pix e cartão estornam pela Tavat.
+- A empresa vê na fatura quanto foi devolvido; o backoffice vê os pedidos, quem pediu, o motivo e a situação.
 
 Limpeza (contract): as colunas `provider_customer_id`, `provider_subscription_id` e `provider_payment_id` saíram. A
 fatura de uma cobrança é achada pela tentativa (`_invoice_by_charge`). Como já não há coluna única na fatura, uma

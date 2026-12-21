@@ -20,8 +20,8 @@ from .test_phase05 import INFO, sandbox_b
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
-PORTS = (ports.CustomerPort, ports.SubscriptionPort, ports.PaymentQueryPort, ports.ChargePort, ports.FiscalPort,
-         ports.WebhookPort)
+PORTS = (ports.CustomerPort, ports.SubscriptionPort, ports.PaymentQueryPort, ports.ChargePort, ports.RefundPort,
+         ports.FiscalPort, ports.WebhookPort)
 
 
 def asaas_settings(**kw) -> Settings:

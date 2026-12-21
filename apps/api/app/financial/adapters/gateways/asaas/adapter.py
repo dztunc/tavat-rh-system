@@ -77,6 +77,25 @@ class AsaasGateway:
     async def cancel_charge(self, charge_id: str) -> None:
         await self.client.call("DELETE", f"/payments/{charge_id}")
 
+    # ------------------------------------------------------------ estornos
+    def refund_blocked(self, billing_type: str | None) -> str | None:
+        return mapper.refund_blocked(billing_type)
+
+    async def refund_charge(self, charge_id: str, *, value_cents: int, description: str) -> None:
+        # Com "value", o Asaas estorna só esse valor; Pix aceita vários estornos parciais até o total pago.
+        await self.client.call("POST", f"/payments/{charge_id}/refund",
+                               {"value": to_reais(value_cents), "description": description[:500]})
+
+    async def refunded_cents(self, charge_id: str) -> int | None:
+        out = await self.client.call("GET", f"/payments/{charge_id}/refunds", params={"limit": 100})
+        return mapper.refunded_cents(out.get("data", []))
+
+    def is_refund_event(self, event: str) -> bool:
+        return event in mapper.REFUND_EVENTS
+
+    def refund_denied(self, event: str, payment: dict) -> str | None:
+        return mapper.refund_denied(event, payment)
+
     # ------------------------------------------------------------ cobranças
     def invoice_status(self, event: str, payment: dict) -> str:
         return mapper.invoice_status(event, payment)
@@ -114,4 +133,6 @@ class AsaasGateway:
         event = str(body.get("event", ""))
         if not payment or not event.startswith("PAYMENT_"):
             return None
+        if body.get("additionalInfo"):                 # ex.: motivo da negativa de um estorno (PAYMENT_REFUND_DENIED)
+            payment = {**payment, "additionalInfo": body["additionalInfo"]}
         return WebhookEvent(event_id=str(body.get("id") or f"{event}:{payment['id']}"), event=event, payment=payment)

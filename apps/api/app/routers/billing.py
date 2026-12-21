@@ -16,6 +16,7 @@ roteador: o configurado para operações novas, o de origem (coluna provider) pa
 import logging
 import secrets
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -85,8 +86,11 @@ async def overview(tenant_id: UUID, claims: dict = Depends(current_claims)) -> d
         customer = await conn.fetchrow(
             "select billing_name, cpf_cnpj, email from billing.customers where tenant_id = $1", tenant_id)
         invoices = await conn.fetch(
-            """select id, description, amount_cents, due_date, status, billing_type, invoice_url, bank_slip_url, paid_at,
-                      fiscal_invoice_url from billing.invoices where tenant_id = $1 order by due_date desc limit 24""",
+            """select i.id, i.description, i.amount_cents, i.due_date, i.status, i.billing_type, i.invoice_url,
+                      i.bank_slip_url, i.paid_at, i.fiscal_invoice_url,
+                      (select coalesce(sum(r.amount_cents), 0)::bigint from billing.refunds r
+                        where r.invoice_id = i.id and r.status = 'done') as refunded_cents
+               from billing.invoices i where i.tenant_id = $1 order by i.due_date desc limit 24""",
             tenant_id)
         plans = await conn.fetch(
             """select id, name, description, price_per_employee_cents, min_monthly_cents, features from billing.plans
@@ -113,8 +117,8 @@ async def overview(tenant_id: UUID, claims: dict = Depends(current_claims)) -> d
                                  "monthly_value": to_reais(sub["monthly_value_cents"]),
                                  "pending_change": pending or None},   # DEC-FIN-B: aguardando o pagamento
         "customer": dict(customer) if customer else {"billing_name": None, "cpf_cnpj": cnpj, "email": None},
-        "invoices": [{**{k: v for k, v in dict(i).items() if k != "amount_cents"}, "amount": to_reais(i["amount_cents"])}
-                     for i in invoices],
+        "invoices": [{**{k: v for k, v in dict(i).items() if not k.endswith("_cents")}, "amount": to_reais(i["amount_cents"]),
+                      "refunded": to_reais(i["refunded_cents"])} for i in invoices],
         "plans": [{**{k: v for k, v in dict(p).items() if not k.endswith("_cents")},
                    "price_per_employee": to_reais(p["price_per_employee_cents"]),
                    "min_monthly": to_reais(p["min_monthly_cents"])} for p in plans],
@@ -663,6 +667,17 @@ async def process_event(event_id: str) -> str:
         except GatewayError as exc:
             log.warning("não foi possível confirmar a cobrança %s no gateway: %s", payment["id"], exc.detail)
 
+    # Estorno: o evento não diz qual pedido atendeu nem quanto voltou no total. A Tavat confere no gateway.
+    refunded = None
+    denied = gw.refund_denied(event, payment)
+    if gw.is_refund_event(event) or target == "refunded":
+        try:
+            refunded = await gw.refunded_cents(payment["id"])
+        except GatewayError as exc:
+            log.warning("não foi possível conferir os estornos da cobrança %s: %s", payment["id"], exc.detail)
+    if target == "refunded" and refunded is not None and refunded < to_cents(payment.get("value") or 0):
+        target = "paid"                                 # estorno parcial: a fatura continua paga
+
     tenant_id, sub_id = where
     async with billing_tx() as conn:
         found = await _invoice_by_charge(conn, payment["id"], ev["provider"], lock=True)
@@ -714,12 +729,10 @@ async def process_event(event_id: str) -> str:
                    values ($1, $2, $3, 'payment', $4, $5, coalesce($6, now()), $7) on conflict do nothing""",
                 inv["id"], attempt_id, tenant_id, inv["amount_cents"], to_cents(payment.get("netValue")),
                 inv["paid_at"], event_id)
-        if new == "refunded":
-            await conn.execute(
-                """insert into billing.payments (invoice_id, attempt_id, tenant_id, kind, amount_cents, occurred_at,
-                     source_event_id)
-                   values ($1, $2, $3, 'refund', $4, now(), $5) on conflict do nothing""",
-                inv["id"], attempt_id, tenant_id, inv["amount_cents"], event_id)
+        if refunded is None and new == "refunded":
+            refunded = inv["amount_cents"]              # sem consulta ao gateway: estorno total é o valor todo
+        if refunded is not None or denied:
+            await _settle_refunds(conn, inv["id"], attempt_id, tenant_id, refunded, event_id, denied)
         stale = None
         if sub_id and new != cur:
             stale = await _subscription_effect(conn, sub_id, new, amount, inv["id"], inv["kind"])
@@ -784,6 +797,54 @@ async def _subscription_effect(conn, sub_id: UUID, invoice_status: str, amount_c
                  grace_until = coalesce(grace_until, now() + make_interval(days => $2))
                where id = $1 and status in ('active', 'past_due')""", sub_id, get_settings().billing_grace_days)
     return None
+
+
+GATEWAY_REFUND_REASON = "Estorno feito direto no painel do gateway"
+
+
+async def _settle_refunds(conn, invoice_id: UUID, attempt_id: UUID, tenant_id: UUID, refunded: int | None,
+                          event_id: str, denied: str | None = None) -> None:
+    """Acerta os estornos da fatura com o total já devolvido no gateway. Idempotente: só o que passa do que já está
+    confirmado aqui vira estorno concluído (e registro de dinheiro de volta em billing.payments).
+
+    O pedido em andamento é o primeiro a ser dado como concluído; o que sobrar foi feito fora da Tavat (painel do
+    gateway) e entra com origem "gateway"."""
+    pending = await conn.fetchrow(
+        "select id, amount_cents from billing.refunds where invoice_id = $1 and status = 'pending' for update", invoice_id)
+    if denied and pending:
+        await conn.execute(
+            """update billing.refunds set status = 'denied', error = $2, completed_at = now(), source_event_id = $3
+               where id = $1""", pending["id"], denied, event_id)
+        return
+    if refunded is None:
+        return
+    done = await conn.fetchval(
+        "select coalesce(sum(amount_cents), 0)::bigint from billing.refunds where invoice_id = $1 and status = 'done'", invoice_id)
+    left = refunded - done
+    if left <= 0:
+        return
+    if pending and pending["amount_cents"] > left:
+        return                       # o gateway ainda não devolveu tudo o que foi pedido: espera a próxima confirmação
+    confirmed: list[tuple[UUID, int]] = []
+    if pending:
+        await conn.execute(
+            """update billing.refunds set status = 'done', completed_at = now(), source_event_id = $2, error = null
+               where id = $1""", pending["id"], event_id)
+        confirmed.append((pending["id"], pending["amount_cents"]))
+        left -= pending["amount_cents"]
+    if left > 0:
+        rid = await conn.fetchval(
+            """insert into billing.refunds (invoice_id, attempt_id, tenant_id, amount_cents, reason, origin, status,
+                 completed_at, source_event_id)
+               values ($1, $2, $3, $4, $5, 'gateway', 'done', now(), $6) returning id""",
+            invoice_id, attempt_id, tenant_id, left, GATEWAY_REFUND_REASON, event_id)
+        confirmed.append((rid, left))
+    for rid, cents in confirmed:
+        await conn.execute(
+            """insert into billing.payments (invoice_id, attempt_id, tenant_id, kind, amount_cents, occurred_at,
+                 source_event_id, refund_id)
+               values ($1, $2, $3, 'refund', $4, now(), $5, $6) on conflict do nothing""",
+            invoice_id, attempt_id, tenant_id, cents, event_id, rid)
 
 
 async def _run_claimed(row: dict) -> str:
@@ -863,24 +924,159 @@ async def simulate(tenant_id: UUID, invoice_id: UUID, event: Literal["paid", "ov
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Não encontrado")
     async with user_tx(claims) as conn:
         await _require_billing(conn, tenant_id)
+    payment = await _simulated_payment(invoice_id, "RECEIVED" if event == "paid" else "OVERDUE", tenant_id)
+    if payment is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Fatura não encontrada")
+    st = await apply_payment_event(f"sim_evt_{secrets.token_hex(6)}",
+                                   "PAYMENT_RECEIVED" if event == "paid" else "PAYMENT_OVERDUE", payment, "simulated")
+    return {"status": st}
+
+
+async def _simulated_payment(invoice_id: UUID, asaas_status: str, tenant_id: UUID | None = None) -> dict | None:
+    """Cobrança simulada no formato do webhook (o FakeGateway fala o dialeto do Asaas)."""
     async with billing_tx() as conn:
         inv = await conn.fetchrow(
             f"""select i.*, {_LAST_ATTEMPT} as charge_id,
                       (select r.external_id from billing.external_references r where r.entity_type = 'subscription'
                          and r.entity_id = i.subscription_id order by r.created_at desc limit 1) as subscription_ref
-               from billing.invoices i where i.tenant_id = $1 and i.id = $2""",
-            tenant_id, invoice_id)
+               from billing.invoices i where i.id = $1 and ($2::uuid is null or i.tenant_id = $2)""",
+            invoice_id, tenant_id)
     if inv is None or inv["charge_id"] is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Fatura não encontrada")
+        return None
+    paid = asaas_status != "OVERDUE"
     # Cobrança avulsa (DEC-FIN-F) não pertence à assinatura recorrente no gateway, como no Asaas.
-    payment = {"id": inv["charge_id"], "subscription": inv["subscription_ref"] if inv["kind"] == "subscription" else None,
-               "value": to_reais(inv["amount_cents"]), "dueDate": inv["due_date"].isoformat(),
-               "status": "RECEIVED" if event == "paid" else "OVERDUE", "billingType": inv["billing_type"],
-               "paymentDate": date.today().isoformat() if event == "paid" else None, "description": inv["description"],
-               "externalReference": str(tenant_id)}
-    st = await apply_payment_event(f"sim_evt_{secrets.token_hex(6)}",
-                                   "PAYMENT_RECEIVED" if event == "paid" else "PAYMENT_OVERDUE", payment, "simulated")
-    return {"status": st}
+    return {"id": inv["charge_id"], "subscription": inv["subscription_ref"] if inv["kind"] == "subscription" else None,
+            "value": to_reais(inv["amount_cents"]), "dueDate": inv["due_date"].isoformat(),
+            "status": asaas_status, "billingType": inv["billing_type"],
+            "paymentDate": (inv["paid_at"].date() if inv["paid_at"] else date.today()).isoformat() if paid else None,
+            "description": inv["description"], "externalReference": str(inv["tenant_id"])}
+
+
+# ---------------------------------------------------------------- estornos (Fase 3)
+class RefundIn(BaseModel):
+    amount: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)   # reais; vazio = o que falta
+    reason: str = Field(min_length=5, max_length=500)
+
+
+def _refund_json(r) -> dict:
+    return {"id": r["id"], "amount": to_reais(r["amount_cents"]), "reason": r["reason"], "origin": r["origin"],
+            "status": r["status"], "error": r["error"], "requested_at": r["requested_at"],
+            "completed_at": r["completed_at"], "requested_by_name": r.get("requested_by_name")}
+
+
+async def _invoice_refunds(conn, invoice_id: UUID) -> list[dict]:
+    rows = await conn.fetch(
+        """select r.*, coalesce(p.full_name, p.email) as requested_by_name
+           from billing.refunds r left join identity.user_profiles p on p.user_id = r.requested_by
+           where r.invoice_id = $1 order by r.requested_at""", invoice_id)
+    return [_refund_json(dict(r)) for r in rows]
+
+
+@router.get("/admin/billing/invoices/{invoice_id}/refunds")
+async def admin_refunds(invoice_id: UUID, claims: dict = Depends(current_claims)) -> dict:
+    async with user_tx(claims) as conn:
+        await staff.require(conn, "billing.view")
+    async with billing_tx() as conn:
+        inv = await conn.fetchrow(
+            """select i.amount_cents, i.status, p.amount_cents as paid_cents, a.provider,
+                      coalesce(a.billing_type, i.billing_type) as paid_with
+               from billing.invoices i
+                 left join billing.payments p on p.invoice_id = i.id and p.kind = 'payment'
+                 left join billing.payment_attempts a on a.id = p.attempt_id
+               where i.id = $1""", invoice_id)
+        if inv is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Fatura não encontrada")
+        refunds = await _invoice_refunds(conn, invoice_id)
+    done = sum(to_cents(r["amount"]) for r in refunds if r["status"] == "done")
+    return {"paid": to_reais(inv["paid_cents"]), "refunded": to_reais(done),
+            "available": to_reais(max(0, (inv["paid_cents"] or 0) - done)) if inv["status"] == "paid" else 0,
+            # Motivo para não estornar pela Tavat (ex.: boleto vai pelo painel do gateway)
+            "blocked": gateways.for_record(inv["provider"]).refund_blocked(inv["paid_with"]) if inv["provider"] else None,
+            "refunds": refunds}
+
+
+@router.post("/admin/billing/invoices/{invoice_id}/refunds")
+async def admin_refund(invoice_id: UUID, body: RefundIn, claims: dict = Depends(current_claims)) -> dict:
+    """Equipe Tavat pede o estorno de uma fatura paga, total ou parcial, com motivo. O pedido vai ao gateway e só
+    conta como devolvido quando o gateway confirmar (webhook)."""
+    async with user_tx(claims) as conn:
+        await staff.require(conn, "billing.refund")
+    reason = body.reason.strip()
+    if len(reason) < 5:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Escreva o motivo do estorno")
+    async with billing_tx() as conn:
+        inv = await conn.fetchrow(
+            """select i.id, i.tenant_id, i.status, i.billing_type, p.amount_cents as paid_cents, a.id as attempt_id,
+                      a.provider, a.external_id, coalesce(a.billing_type, i.billing_type) as paid_with,
+                      (select coalesce(sum(r.amount_cents), 0)::bigint from billing.refunds r
+                        where r.invoice_id = i.id and r.status = 'done') as refunded_cents,
+                      exists (select 1 from billing.refunds r where r.invoice_id = i.id and r.status = 'pending')
+                        as in_progress
+               from billing.invoices i
+                 join billing.payments p on p.invoice_id = i.id and p.kind = 'payment'
+                 join billing.payment_attempts a on a.id = p.attempt_id
+               where i.id = $1""", invoice_id)
+    if inv is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Só dá para estornar uma fatura paga")
+    if inv["status"] != "paid":
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "Esta fatura já foi estornada" if inv["status"] == "refunded" else "Só dá para estornar uma fatura paga")
+    if inv["in_progress"]:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Já há um estorno desta fatura aguardando o gateway")
+    available = inv["paid_cents"] - inv["refunded_cents"]
+    amount = to_cents(body.amount) if body.amount is not None else available
+    if amount <= 0 or amount > available:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            f"Dá para estornar até R$ {to_reais(available):.2f}".replace(".", ","))
+    gw = gateways.for_record(inv["provider"])
+    blocked = gw.refund_blocked(inv["paid_with"])
+    if blocked:
+        raise HTTPException(status.HTTP_409_CONFLICT, blocked)
+
+    # O pedido fica gravado antes da chamada: dois pedidos ao mesmo tempo não passam (um em andamento por fatura).
+    async with billing_tx() as conn:
+        try:
+            refund_id = await conn.fetchval(
+                """insert into billing.refunds (invoice_id, attempt_id, tenant_id, amount_cents, reason, requested_by)
+                   values ($1, $2, $3, $4, $5, $6::uuid) returning id""",
+                invoice_id, inv["attempt_id"], inv["tenant_id"], amount, reason, claims["sub"])
+        except asyncpg.UniqueViolationError:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Já há um estorno desta fatura aguardando o gateway") from None
+    op_id = uuid4()
+    charge = inv["external_id"]
+    try:
+        await _gateway_op(gw, inv["tenant_id"], "refund_payment", charge, op_id=op_id, actor=claims["sub"],
+                          request={"refund_id": str(refund_id), "value_cents": amount},
+                          call=lambda: gw.refund_charge(charge, value_cents=amount, description=reason))
+    except GatewayUnavailable:
+        # Pode ter acontecido: o pedido continua em andamento até o webhook ou a conciliação dizerem.
+        async with billing_tx() as conn:
+            await conn.execute("update billing.refunds set operation_id = $2 where id = $1", refund_id, op_id)
+        raise
+    except (GatewayError, HTTPException) as exc:
+        async with billing_tx() as conn:
+            await conn.execute(
+                """update billing.refunds set status = 'failed', operation_id = $2, error = $3, completed_at = now()
+                   where id = $1""", refund_id, op_id, str(getattr(exc, "detail", exc))[:1000])
+        raise
+    async with billing_tx() as conn:
+        await conn.execute("update billing.refunds set operation_id = $2 where id = $1", refund_id, op_id)
+        await conn.execute(
+            """insert into audit.events (tenant_id, actor_id, action, entity, entity_id, new_data)
+               values ($1, $2::uuid, 'INVOICE_REFUND_REQUESTED', 'billing.refunds', $3, $4)""",
+            inv["tenant_id"], claims["sub"], refund_id, {"invoice_id": str(invoice_id), "amount_cents": amount,
+                                                         "reason": reason})
+    if gw.is_simulated:
+        # Sem gateway de verdade: o "Asaas simulado" confirma na hora, pelo mesmo caminho do webhook.
+        total = inv["refunded_cents"] + amount
+        full = total >= inv["paid_cents"]
+        payment = await _simulated_payment(invoice_id, "REFUNDED" if full else "RECEIVED")
+        if payment:
+            await apply_payment_event(f"sim_evt_{secrets.token_hex(6)}",
+                                      "PAYMENT_REFUNDED" if full else "PAYMENT_PARTIALLY_REFUNDED", payment, "simulated")
+    async with billing_tx() as conn:
+        row = await conn.fetchrow("select * from billing.refunds where id = $1", refund_id)
+    return _refund_json(dict(row))
 
 
 # ---------------------------------------------------------------- backoffice (financeiro da Tavat)
@@ -891,11 +1087,15 @@ async def admin_invoices(status_: str | None = None, claims: dict = Depends(curr
     async with billing_tx() as conn:
         rows = await conn.fetch(
             """select i.id, i.tenant_id, t.name as tenant_name, i.description, i.amount_cents, i.due_date, i.status,
-                      i.billing_type, i.invoice_url, i.paid_at, i.provider
+                      i.billing_type, i.invoice_url, i.paid_at, i.provider,
+                      coalesce(rf.done, 0) as refunded_cents, coalesce(rf.pending, false) as refund_in_progress
                from billing.invoices i join platform.tenants t on t.id = i.tenant_id
+                 left join lateral (select sum(r.amount_cents) filter (where r.status = 'done')::bigint as done,
+                                           bool_or(r.status = 'pending') as pending
+                                    from billing.refunds r where r.invoice_id = i.id) rf on true
                where $1::text is null or i.status = $1 order by i.due_date desc limit 500""", status_)
-    return [{**{k: v for k, v in dict(r).items() if k != "amount_cents"}, "amount": to_reais(r["amount_cents"])}
-            for r in rows]
+    return [{**{k: v for k, v in dict(r).items() if not k.endswith("_cents")}, "amount": to_reais(r["amount_cents"]),
+             "refunded": to_reais(r["refunded_cents"])} for r in rows]
 
 
 class LinkIn(BillingInfo):

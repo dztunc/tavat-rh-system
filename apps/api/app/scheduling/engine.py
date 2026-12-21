@@ -10,7 +10,7 @@ Regras rígidas
 - Pelo menos 1 domingo de folga a cada `sunday_off_every_weeks` domingos.
 
 Objetivo (em ordem de peso)
-1. Cumprir a cobertura mínima por dia (o que faltar vira déficit -> vaga no marketplace).
+1. Cumprir a cobertura mínima por dia (o que faltar vira déficit, resolvido pelo menu de lacunas).
 2. Mudar o mínimo possível em relação à escala anterior, quando houver.
 3. Distribuir com justiça as folgas de sábado e domingo.
 4. Preferir as duas folgas da semana em dias seguidos.

@@ -30,7 +30,7 @@ mesmas permissões.
 | `planner` | Planejamento 5x2 e situação do plano |
 | `marketplace` | Vagas, candidaturas, trabalhos e o perfil do profissional |
 | `onboarding` | Cadastro público pelo site |
-| `assistant` | Assistente de escalas |
+| `assistant` | Assistente da empresa e conversas guardadas |
 | `docs` | IA da documentação, pedidos e avaliação das páginas |
 
 :::cartoes

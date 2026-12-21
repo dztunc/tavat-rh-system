@@ -182,7 +182,7 @@ Estes cuidados vêm da análise jurídica e entram no prompt e nos testes:
 | **1. Núcleo** ✅ | Pacote `ai/`, um runner para os três chats, `platform.ai_usage` e cache nos quatro usos | Fase 0 |
 | **2. Conhecimento** ✅ | `fatos-da-plataforma.md`, regras lidas do banco, montagem do prompt em camadas e teste de vocabulário | Fase 1 |
 | **3. Conversas e streaming** ✅ | Tabelas de conversa (90 dias, RLS, limpeza no worker), SSE e chat do front com resposta ao vivo nos três chats | Fase 1 |
-| **4. Assistente geral para empresa** | Um chat só para RH e gerente, juntando escalas e documentação, com ferramentas de marketplace, ponto, financeiro e conta | Fases 2 e 3 |
+| **4. Assistente geral para empresa** ✅ | Um chat só para a gestão da empresa (`ai/personas.py`, `ai/tools/`), juntando escalas e documentação, com ferramentas de marketplace, ponto, financeiro e conta, liberadas pelas mesmas permissões das telas. Avisos e o backoffice em `tools/` ficam para depois | Fases 2 e 3 |
 | **5. Novos públicos** | Perfis de colaborador e de profissional | Fase 4 e revisão jurídica do item 3.4 |
 | **6. Avaliação e custos** | Conjunto de avaliação, limites por plano e painel no backoffice | Pode correr em paralelo a partir da fase 1 |
 

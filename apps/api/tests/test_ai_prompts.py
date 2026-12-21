@@ -11,12 +11,13 @@ import pytest
 
 from app import ai
 from app.ai import knowledge
-from app.routers import admin_assistant, assistant, help, onboarding
+from app.ai import personas
+from app.routers import admin_assistant, help, onboarding
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 ROLES = {
-    "assistant": assistant.SYSTEM,
+    "assistant": personas.EMPRESA.role,
     "admin_assistant": admin_assistant.SYSTEM,
     "help": help.SYSTEM,
     "onboarding": onboarding.SYSTEM,

@@ -1,23 +1,23 @@
 ---
 title: O que é a Tavat
-description: Escalas de trabalho 5x2 automáticas para empresas e um marketplace de profissionais para cobrir as lacunas.
+description: Escalas de trabalho 5x2 automáticas para empresas e, como produto à parte, um marketplace de profissionais autônomos.
 order: 0
 audience: Todos
 plan: Todos os planos
 status: disponivel
-updated: 2026-12-19
+updated: 2026-12-21
 owner: time de Produto
 ---
 
 A Tavat resolve um problema que todo RH de varejo, serviço e atendimento conhece: montar a escala do mês sem
 quebrar a CLT, sem deixar o sábado descoberto e sem passar a semana refazendo planilha.
 
-São dois produtos que conversam entre si:
+São dois produtos independentes: a empresa pode usar só a escala, só o marketplace ou os dois.
 
 | Produto | Para quem | O que faz |
 |---|---|---|
 | **Tavat Escalas** | RH, gerentes e colaboradores | Monta a escala do mês com um motor de otimização, respeita folgas, domingos e ausências, e publica para a equipe |
-| **Tavat Profissionais** | Empresas e profissionais autônomos | Quando falta gente num dia, a empresa abre uma vaga e profissionais da região se candidatam |
+| **Tavat Profissionais** | Empresas e profissionais autônomos | Um marketplace que aproxima empresas de profissionais autônomos da região para trabalhos pontuais, em imprevistos e picos. Não substitui a equipe fixa |
 
 ## Os quatro jeitos de usar a Tavat
 

@@ -14,6 +14,9 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
+import httpx
+
+from ..config import get_settings
 from ..db import system_tx
 from .claude import system_blocks
 
@@ -23,6 +26,7 @@ FACTS_PATH = Path(__file__).with_name("fatos-da-plataforma.md")
 RULES_TTL_S = 600
 
 _rules: dict = {"text": "", "at": 0.0}
+_docs: dict = {"text": "", "at": 0.0}
 
 
 @lru_cache
@@ -73,6 +77,25 @@ async def marketplace_rules() -> str:
     except Exception:   # noqa: BLE001
         log.warning("Regras do marketplace indisponíveis para a IA", exc_info=True)
     return _rules["text"] or "Regras atuais do marketplace: indisponíveis agora; use a documentação."
+
+
+async def docs_text() -> str:
+    """Documentação em texto puro, servida pelo web. Cache de 10 minutos; se falhar, usa a última cópia."""
+    now = time.monotonic()
+    if _docs["text"] and now - _docs["at"] < 600:
+        return _docs["text"]
+    try:
+        async with httpx.AsyncClient(timeout=10) as http:
+            r = await http.get(get_settings().docs_source_url)
+            r.raise_for_status()
+            _docs.update(text=r.text, at=now)
+    except Exception:   # noqa: BLE001
+        log.warning("Documentação indisponível em %s", get_settings().docs_source_url)
+    return _docs["text"]
+
+
+def docs_block(text: str) -> str:
+    return f"<documentacao>\n{text or '(documentação indisponível agora)'}\n</documentacao>"
 
 
 async def system(role: str, *fixed: str, dynamic: str = "") -> list[dict]:

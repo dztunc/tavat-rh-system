@@ -1,48 +1,58 @@
 ---
-title: Assistente de escalas
-description: Peça rascunhos alternativos, entenda lacunas e conflitos e receba sugestões concretas.
+title: Assistente da empresa
+description: Escalas, ponto, marketplace, faturas, conta e documentação num chat só, com as suas permissões.
 order: 1
-audience: Administradores, RH e gerentes
+audience: Administradores, RH, gerentes, financeiro e compras
 plan: Demonstração, POC, Profissional e Rede
 status: disponivel
-updated: 2026-12-19
+updated: 2026-12-21
 owner: time de Escalas
 ---
 
-O assistente fica na lateral do Painel do RH. Ele conversa em português e usa o **mesmo motor de escalas** do botão
-Gerar, com as mesmas permissões que você tem.
+O assistente fica na lateral do Painel do RH. Ele conversa em português, consulta os dados com **as mesmas
+permissões que você tem** e responde também sobre como a Tavat funciona, com links para esta documentação.
 
-## O que ele faz
+## O que ele consulta
 
-| Ferramenta | O que faz |
-|---|---|
-| Listar equipes | Vê as equipes que você pode gerenciar |
-| Visão da equipe | Regras, mínimos por dia, ausências e versões |
-| Sugerir escala | Gera um **rascunho** (origem "assistente") para um mês |
-| Lacunas | Mostra déficits por dia e conflitos de uma versão |
+| Área | O que faz | Quem vê |
+|---|---|---|
+| Escalas | Lista as equipes que você gerencia, resume o mês, gera um **rascunho** e mostra lacunas e conflitos | Administrador, RH e gerente |
+| Ponto | Resumo das marcações da equipe (horas, atrasos, faltas) e o que espera a sua decisão | Administrador, RH e gerente |
+| Marketplace | Se a empresa pode publicar e, se não pode, por quê; trabalhos publicados, candidaturas e presença | Administrador, RH, gerente e compras |
+| Faturas | Assinatura, próximos vencimentos e faturas em aberto, com o link de pagamento | Administrador e financeiro |
+| Conta | Plano, recursos liberados, limite de pessoas e verificação da empresa | Todos acima |
+| Documentação | Como fazer cada coisa na Tavat, com o link da página | Todos acima |
 
 Exemplos de pedidos:
 
 - "Gere uma escala de janeiro para os Caixas e me diga quais sábados ficam descobertos."
-- "Por que a versão 3 tem conflito?"
-- "Compare a v2 com a publicada: quem perdeu domingo de folga?"
+- "Como foi o ponto da equipe nesta semana? Alguém está faltando?"
+- "Por que não consigo publicar trabalhos no marketplace?"
+- "Tem fatura vencida?"
 
-O assistente responde com resumo de déficits, domingos de folga e conflitos, e mostra o botão **Abrir rascunho vN**.
+Ao gerar um rascunho, ele mostra o botão **Abrir rascunho vN**.
 
 ## O que ele não faz
 
-- Não publica escalas.
-- Não abre vagas no marketplace.
-- Não altera cadastros, regras ou ausências.
+- Não publica escalas nem trabalhos no marketplace.
+- Não aprova nem recusa marcações de ponto.
+- Não paga faturas, não troca de plano e não altera cadastros, regras ou ausências.
+- Não mostra CPF, telefone, e-mail ou endereço, nem lista profissionais do marketplace por nome.
 
 Se você pedir, ele explica como fazer na tela.
 
+## Conversas
+
+- A resposta aparece enquanto é escrita, com um aviso do que está sendo consultado.
+- As conversas ficam guardadas por 90 dias e só você as vê. Você retoma uma conversa em **Conversas anteriores** e
+  apaga com **Apagar conversa**. Veja [Como a IA trata os dados](/docs/ia/dados).
+
 ## Limites
 
-- Conversas de até 30 mensagens (a tela envia as 20 mais recentes).
 - Precisa do recurso **assistente de IA** no plano: o Essencial não inclui.
 - Com o plano vencido, responde "O período do plano terminou".
 
 :::api assistant POST /tenants/{tenant_id}/assistant
-Envia a conversa e recebe a resposta e as ações (rascunhos criados).
+Envia a pergunta e o id da conversa e recebe a resposta e as ações (rascunhos criados). Com
+`Accept: text/event-stream`, a resposta chega em streaming.
 :::

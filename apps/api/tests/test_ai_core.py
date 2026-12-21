@@ -93,6 +93,10 @@ def claude(monkeypatch):
     # Os dois caminhos para o cliente: o executor usa o submódulo; o cadastro chama ai.client() direto.
     monkeypatch.setattr(claude_mod, "client", lambda: fake)
     monkeypatch.setattr(ai, "client", lambda: fake)
+
+    async def docs():
+        return "# Doc de teste"
+    monkeypatch.setattr(ai.knowledge, "docs_text", docs)
     return SimpleNamespace(fake=fake, model=model)
 
 
@@ -113,10 +117,16 @@ async def test_assistente_de_escalas_passa_pelo_executor(client, h, claude):
     assert call["cache_control"] == {"type": "ephemeral"}              # cache do histórico que cresce
     assert call["fallbacks"] == "default"
     assert call["messages"] == [{"role": "user", "content": "Como está a escala de março?"}]
-    role, facts, dynamic = call["system"]
-    assert "assistente de escalas" in role["text"]
-    assert facts["text"].startswith("<fatos_da_plataforma>") and facts["cache_control"] == {"type": "ephemeral"}
+    role, facts, note, documentation, dynamic = call["system"]
+    assert "assistente da Tavat para a empresa" in role["text"]
+    assert facts["text"].startswith("<fatos_da_plataforma>") and "conteudo_de_terceiros" in note["text"]
+    assert "Doc de teste" in documentation["text"] and documentation["cache_control"] == {"type": "ephemeral"}
     assert dynamic["text"].startswith("Hoje é") and "cache_control" not in dynamic   # a data fica fora do cache
+    assert "Papéis de quem pergunta nesta empresa: hr" in dynamic["text"]
+    # RH: escalas, marketplace, ponto, conta e documentação; faturas só para admin e financeiro.
+    names = {t.name for t in call["tools"]}
+    assert {"list_teams", "list_jobs", "attendance_summary", "account_overview", "listar_endpoints"} <= names
+    assert "billing_overview" not in names
 
     (row,) = await usage_rows(claude.model)
     assert row["use"] == "assistant" and str(row["tenant_id"]) == TENANT_A and row["user_id"]
@@ -158,7 +168,7 @@ async def test_conversa_sem_pergunta_e_recusada(client, h, claude):
 async def test_documentacao_guarda_a_doc_no_cache(client, h, claude, monkeypatch):
     async def docs():
         return "# Gerar escala\nTexto da documentação."
-    monkeypatch.setattr(help_router, "docs_text", docs)
+    monkeypatch.setattr(ai.knowledge, "docs_text", docs)
     claude.fake.messages = [msg(claude.model, "Use a tela de Escalas.")]
     r = await client.post("/help/assistant", headers=h("colab_a"), json={**ASK, "page": "/docs/rh/gerar-escala"})
     assert r.status_code == 200, r.text

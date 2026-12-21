@@ -11,11 +11,13 @@ type Conversation = { id: string; title: string; updated_at: string };
 const SUGGESTIONS = [
   "Monte uma sugestão de escala do próximo mês para a minha equipe",
   "Quais dias do próximo mês vão ficar sem gente suficiente?",
-  "Quem está de férias no próximo mês e como isso afeta a escala?",
+  "Como foi o ponto da equipe nesta semana?",
+  "Por que não consigo publicar trabalhos no marketplace?",
 ];
 
-/** Assistente de escalas (Claude + motor). Cria só rascunhos; publicar é na tela de Escalas. A resposta chega em
- * streaming e a conversa fica guardada por 90 dias (só a própria pessoa vê). */
+/** Assistente da empresa (Claude): escalas, ponto, marketplace, faturas, conta e documentação, com as permissões de
+ * quem pergunta. Só lê e cria rascunhos de escala; o resto se faz nas telas. A resposta chega em streaming e a
+ * conversa fica guardada por 90 dias (só a própria pessoa vê). */
 export function Assistant({ tenantId, onOpenVersion }: { tenantId: string; onOpenVersion: (id: string) => void }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -45,7 +47,7 @@ export function Assistant({ tenantId, onOpenVersion }: { tenantId: string; onOpe
     setText(""); setBusy(true); setError(""); setStatus("Pensando…");
     let streamed = "";
     try {
-      const r = await askStream<Action>(`/tenants/${tenantId}/assistant`, { message: q, conversation_id: conversationId }, {
+      const r = await askStream<Action>(`/tenants/${tenantId}/assistant`, { message: q, conversation_id: conversationId, page: window.location.pathname.slice(0, 200) }, {
         onText: (c) => { streamed += c; setStatus(""); setLast(streamed); },
         // O texto antes de uma ferramenta é só preâmbulo: some, e a tela mostra o que está sendo consultado.
         onTool: (label) => { streamed = ""; setLast(""); setStatus(label); },
@@ -85,7 +87,8 @@ export function Assistant({ tenantId, onOpenVersion }: { tenantId: string; onOpe
     <div className="assist card">
       <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 8 }}>
         <p className="muted small" style={{ margin: 0 }}>
-          O assistente usa o motor de escalas e só cria <b>rascunhos</b>. Revise e publique na aba Escalas.
+          O assistente consulta escalas, ponto, marketplace, faturas e a documentação, com as suas permissões. Ele só
+          cria <b>rascunhos</b> de escala: revise e publique na aba Escalas.
         </p>
         <div className="row" style={{ gap: 8 }}>
           {history.length > 0 && (
@@ -121,7 +124,7 @@ export function Assistant({ tenantId, onOpenVersion }: { tenantId: string; onOpe
       {error && <div className="alert err">{error}</div>}
       <form className="row" onSubmit={(e) => { e.preventDefault(); send(text); }}>
         <input className="input" style={{ flex: 1 }} value={text} onChange={(e) => setText(e.target.value)}
-          placeholder={off ? "Assistente desligado (sem chave do Claude)" : "Pergunte sobre a escala da sua equipe…"}
+          placeholder={off ? "Assistente desligado (sem chave do Claude)" : "Pergunte sobre escalas, ponto, marketplace ou faturas…"}
           disabled={busy || off} aria-label="Mensagem para o assistente" />
         <button className="btn" disabled={busy || off || !text.trim()}>Enviar</button>
       </form>

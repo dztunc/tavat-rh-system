@@ -7,21 +7,19 @@
 - Pedidos vão para o backoffice e, com CLICKUP_API_TOKEN e CLICKUP_LIST_ID, para o ClickUp pelo worker.
 """
 
-import json
 import logging
-import time
 from datetime import date
 from typing import Literal
 from uuid import UUID
 
 import asyncpg
-import httpx
-from anthropic.lib.tools import beta_async_tool
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from .. import ai
+from ..ai.tools import ToolContext
+from ..ai.tools import docs as docs_tools
 from ..auth import current_claims
 from ..config import get_settings
 from ..db import system_tx, user_tx
@@ -51,89 +49,7 @@ Regras:
 - Fora do assunto Tavat, diga educadamente que só responde sobre a Tavat.
 - Formato: parágrafos curtos e listas simples. Sem tabelas largas e sem títulos."""
 
-_DOCS: dict = {"text": "", "at": 0.0}
 _redis: Redis | None = None
-
-
-async def docs_text() -> str:
-    """Documentação em texto puro, servida pelo web. Cache de 10 minutos; se falhar, usa a última cópia."""
-    now = time.monotonic()
-    if _DOCS["text"] and now - _DOCS["at"] < 600:
-        return _DOCS["text"]
-    try:
-        async with httpx.AsyncClient(timeout=10) as http:
-            r = await http.get(get_settings().docs_source_url)
-            r.raise_for_status()
-            _DOCS.update(text=r.text, at=now)
-    except Exception:   # noqa: BLE001
-        log.warning("Documentação indisponível em %s", get_settings().docs_source_url)
-        if not _DOCS["text"]:
-            return ""
-    return _DOCS["text"]
-
-
-def _resolve(node, spec: dict, depth: int = 0):
-    """Troca $ref pelos esquemas de components, até 4 níveis (o bastante para ler os campos)."""
-    if isinstance(node, dict):
-        ref = node.get("$ref")
-        if ref and ref.startswith("#/components/schemas/"):
-            if depth >= 4:
-                return {"type": "object", "title": ref.rsplit("/", 1)[-1]}
-            return _resolve(spec["components"]["schemas"][ref.rsplit("/", 1)[-1]], spec, depth + 1)
-        return {k: _resolve(v, spec, depth) for k, v in node.items()}
-    if isinstance(node, list):
-        return [_resolve(v, spec, depth) for v in node]
-    return node
-
-
-def _tools(request: Request, actions: list[dict]):
-    spec = request.app.openapi()
-
-    @beta_async_tool(eager_input_streaming=True)
-    async def listar_endpoints(tag: str = "") -> str:
-        """Lista os endpoints da API da Tavat (método, caminho, seção e resumo), lidos do OpenAPI real.
-
-        Args:
-            tag: filtra por seção (auth, tenants, escalas, planner, marketplace, onboarding, assistant, docs, infra). Vazio = todas.
-        """
-        out = []
-        for path, ops in spec["paths"].items():
-            for method, op in ops.items():
-                tags = op.get("tags") or []
-                if "admin" in tags or (tag and tag not in tags):
-                    continue
-                desc = (op.get("description") or "").strip().split("\n")[0]
-                out.append(f"{method.upper()} /api{path} [{', '.join(tags)}] {op.get('summary', '')}"
-                           + (f": {desc}" if desc else ""))
-        return "\n".join(out) or "Nenhum endpoint nessa seção."
-
-    @beta_async_tool(eager_input_streaming=True)
-    async def ver_endpoint(method: str, path: str) -> str:
-        """Detalhes de um endpoint: parâmetros, corpo e respostas, com os esquemas resolvidos.
-
-        Args:
-            method: GET, POST, PUT, PATCH ou DELETE.
-            path: caminho como aparece em listar_endpoints (com ou sem o prefixo /api).
-        """
-        p = path.removeprefix("/api") or "/"
-        op = spec["paths"].get(p, {}).get(method.lower())
-        if not op or "admin" in (op.get("tags") or []):
-            return "Endpoint não encontrado. Use listar_endpoints para ver os caminhos."
-        return json.dumps(_resolve(op, spec), ensure_ascii=False)[:12000]
-
-    @beta_async_tool(eager_input_streaming=True)
-    async def sugerir_pedido(titulo: str, descricao: str) -> str:
-        """Mostra o botão "Registrar como sugestão" para algo que a Tavat ainda não faz. A pessoa confirma.
-
-        Args:
-            titulo: título curto do pedido (até 120 caracteres), ex.: "Colaborador escolher a própria folga".
-            descricao: o que a pessoa quer e por quê, em 1 a 3 frases.
-        """
-        if not any(a["type"] == "request" for a in actions):
-            actions.append({"type": "request", "title": titulo.strip()[:120], "description": descricao.strip()[:1500]})
-        return "Botão mostrado para a pessoa confirmar."
-
-    return [listar_endpoints, ver_endpoint, sugerir_pedido]
 
 
 async def _who(claims: dict) -> str:
@@ -180,10 +96,6 @@ class HelpIn(ai.chat.ChatIn):
     page: str | None = Field(None, max_length=200, description="Caminho da página aberta, ex.: /docs/escalas/gerar")
 
 
-TOOL_LABELS = {"listar_endpoints": "Consultando a API…", "ver_endpoint": "Lendo o endpoint…",
-               "sugerir_pedido": "Preparando o pedido…"}
-
-
 @router.post("/assistant")
 async def help_assistant(body: HelpIn, request: Request, claims: dict = Depends(current_claims)):
     """Pergunta ao agente da documentação. Só para quem está logado; limite diário por pessoa."""
@@ -193,20 +105,19 @@ async def help_assistant(body: HelpIn, request: Request, claims: dict = Depends(
     if await _count_today(claims["sub"]) > s.docs_ai_daily_limit:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
                             f"Você chegou ao limite de {s.docs_ai_daily_limit} perguntas por hoje. A busca continua aberta.")
-    docs = await docs_text()
     who = await _who(claims)
-    actions: list[dict] = []
+    ctx = ToolContext(claims, request=request)
     return await ai.chat.respond(
-        request, body, claims=claims, use="docs", tenant_id=None, actions=actions,
-        refusal_reply="Não consigo ajudar com esse pedido.", tool_labels=TOOL_LABELS,
+        request, body, claims=claims, use="docs", tenant_id=None, actions=ctx.actions,
+        refusal_reply="Não consigo ajudar com esse pedido.", tool_labels=docs_tools.LABELS,
         run={
             "system": await ai.knowledge.system(
                 SYSTEM,
-                f"<documentacao>\n{docs or '(documentação indisponível agora)'}\n</documentacao>",
+                ai.knowledge.docs_block(await ai.knowledge.docs_text()),
                 dynamic=f"Hoje é {date.today().isoformat()}. Quem pergunta: {who}."
                         + (f" Página aberta: {body.page}." if body.page else ""),
             ),
-            "tools": _tools(request, actions),
+            "tools": docs_tools.tools(ctx),
             "max_tokens": 4000,
             "max_iterations": 6,
             "effort": s.docs_effort,

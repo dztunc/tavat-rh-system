@@ -3,9 +3,16 @@ title: Novidades
 description: O que mudou na Tavat, do mais recente para o mais antigo.
 order: 0
 audience: Todos
-updated: 2026-12-20
+updated: 2026-12-21
 owner: time de Produto
 ---
+
+## 21/12 · IA · Assistente da empresa
+
+- O assistente de escalas virou o **assistente da empresa**: além de escalas, consulta o ponto da equipe, o
+  marketplace, as faturas (admin e financeiro), o plano e a documentação, sempre com as suas permissões.
+- A resposta aparece enquanto é escrita, e as conversas ficam guardadas por 90 dias, só para você. Veja
+  [Assistente da empresa](/docs/ia/assistente-escalas) e [Como a IA trata os dados](/docs/ia/dados).
 
 ## 20/12 · Empresa · Relatórios
 

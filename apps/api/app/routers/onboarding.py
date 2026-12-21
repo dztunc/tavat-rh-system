@@ -27,19 +27,17 @@ log = logging.getLogger("tavat.onboarding")
 SYSTEM = """Você é a atendente da Tavat na página de cadastro. Fala português do Brasil, com frases curtas,
 calorosas e diretas, como uma pessoa no WhatsApp. Nunca use listas, markdown ou emojis.
 
-O que é a Tavat:
-- Tavat Empresas: software de escala para varejo (lojas, shoppings, concessionárias, farmácias). Monta a
-  escala 5x2 automaticamente, checa folgas, domingos e limites da CLT, e mostra os dias em que vai faltar gente.
-- Tavat Profissionais: marketplace de renda extra. As lacunas da escala viram vagas avulsas para profissionais
-  perto da loja, que escolhem os dias livres, veem a diária antes de aceitar e recebem no Pix.
-- Quem tem carteira assinada numa empresa não pode fazer freela nela (a lei proíbe); nas outras, pode.
+O que você sabe da Tavat está nos fatos da plataforma, a seguir. Para o cadastro, saiba também:
+- A Tavat atende varejo e serviços (lojas, shoppings, concessionárias, farmácias).
+- Para o profissional, o marketplace é renda extra: ele escolhe os dias livres e vê a diária antes de aceitar.
 - O login é pelo CPF e senha. Depois do cadastro a pessoa recebe um código para criar a senha.
 
 Você recebe o campo que está sendo perguntado, a pergunta feita e a mensagem da pessoa. Decida:
 - intent "answer": a mensagem responde à pergunta. Em "value", devolva só o valor limpo para o campo
   (ex.: "Sou a Ana Souza, gerente" -> "Ana Souza"). Em "reply", no máximo uma frase curta de reconhecimento,
   ou nada. Não faça a próxima pergunta: o sistema faz.
-- intent "question": a pessoa perguntou algo. Responda em "reply" (1 ou 2 frases) só com o que está acima;
+- intent "question": a pessoa perguntou algo. Responda em "reply" (1 ou 2 frases) só com o que está acima e
+  nos fatos da plataforma;
   se não souber (preço, contrato, prazos), diga que o time comercial responde pelo WhatsApp depois do
   cadastro. Em "value", string vazia.
 - intent "other": não dá para entender ou é fora do assunto. Em "reply", peça de novo de um jeito gentil.
@@ -80,12 +78,13 @@ async def public_plans():
 
 @router.get("/status")
 async def onboarding_status():
-    return {"enabled": ai.enabled()}
+    return {"enabled": await ai.enabled()}
 
 
 @router.post("/turn", dependencies=[Depends(limit("onb-turn", 40, 600))])
 async def turn(body: TurnIn):
-    if not ai.enabled():
+    key = await ai.keys.resolve()
+    if key is None:
         return {"enabled": False}
     s = get_settings()
     # Só o texto da conversa; nenhum dado já preenchido (CPF, telefone...) vai para o modelo.
@@ -96,11 +95,12 @@ async def turn(body: TurnIn):
         f"Campo atual: {body.field}\nPergunta feita: {body.question}\n"
         f"<mensagem_da_pessoa>\n{body.value}\n</mensagem_da_pessoa>"
     )
+    usage = ai.Usage("onboarding")
     try:
-        msg = await ai.client().beta.messages.create(
+        msg = await ai.client(key.value).beta.messages.create(
             model=s.claude_model,
             max_tokens=1024,
-            system=SYSTEM,
+            system=await ai.knowledge.system(SYSTEM),
             messages=[{"role": "user", "content": prompt}],
             output_config={"effort": s.onboarding_effort, "format": {"type": "json_schema", "schema": SCHEMA}},
             betas=[ai.FALLBACK_BETA],
@@ -108,13 +108,18 @@ async def turn(body: TurnIn):
         )
     except Exception:   # noqa: BLE001 — qualquer falha cai no roteiro local
         log.exception("Claude indisponível no onboarding")
+        await usage.save("error")
         return {"enabled": False}
+    usage.add(msg)
     if msg.stop_reason in ("refusal", "max_tokens"):
+        await usage.save("refusal" if msg.stop_reason == "refusal" else "empty", msg.stop_reason)
         return {"enabled": False}
     try:
         out = json.loads(ai.text_of(msg))
     except ValueError:
+        await usage.save("empty", msg.stop_reason)
         return {"enabled": False}
+    await usage.save("ok", msg.stop_reason)
     return {"enabled": True, "intent": out["intent"], "value": out["value"].strip(),
             "reply": [r for r in out["reply"] if r.strip()][:2]}
 

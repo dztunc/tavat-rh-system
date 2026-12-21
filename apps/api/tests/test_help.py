@@ -5,14 +5,14 @@ import pytest
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 
-async def test_status_is_public_and_ai_off_in_tests(client):
+async def test_status_is_public_and_ai_off_in_tests(client, no_ai_key):
     r = await client.get("/help/status")
     assert r.status_code == 200
     assert r.json()["ai"] is False
 
 
-async def test_assistant_requires_login(client, h):
-    body = {"messages": [{"role": "user", "text": "Como gero a escala?"}]}
+async def test_assistant_requires_login(client, h, no_ai_key):
+    body = {"message": "Como gero a escala?"}
     assert (await client.post("/help/assistant", json=body)).status_code == 401
     # logado, mas sem a chave do Claude: 503 (o chat some na tela)
     assert (await client.post("/help/assistant", json=body, headers=h("colab_a"))).status_code == 503

@@ -7,35 +7,31 @@
 - Pedidos vão para o backoffice e, com CLICKUP_API_TOKEN e CLICKUP_LIST_ID, para o ClickUp pelo worker.
 """
 
-import json
 import logging
-import time
 from datetime import date
 from typing import Literal
 from uuid import UUID
 
 import asyncpg
-import httpx
-from anthropic.lib.tools import beta_async_tool
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from .. import ai
+from ..ai.tools import ToolContext
+from ..ai.tools import docs as docs_tools
 from ..auth import current_claims
 from ..config import get_settings
 from ..db import system_tx, user_tx
 from ..ratelimit import limit
 from .admin import _plain, _require
-from .assistant import ChatMsg
 
 router = APIRouter(prefix="/help", tags=["docs"])
 admin_router = APIRouter(prefix="/admin", tags=["admin"])
 log = logging.getLogger("tavat.help")
 
-SYSTEM = """Você é o assistente da documentação da Tavat. A Tavat vende escalas de trabalho 5x2 automáticas para
-empresas (RH, gerentes e colaboradores) e tem o marketplace Tavat Profissionais para cobrir lacunas.
-Responda em português do Brasil, curto e direto, para quem está lendo a documentação.
+SYSTEM = """Você é o assistente da documentação da Tavat. Responda em português do Brasil, curto e direto, para
+quem está lendo a documentação. Os fatos da plataforma vêm a seguir, e a documentação depois deles.
 
 Regras:
 - Responda só com base na documentação abaixo e no OpenAPI (ferramentas listar_endpoints e ver_endpoint).
@@ -53,89 +49,7 @@ Regras:
 - Fora do assunto Tavat, diga educadamente que só responde sobre a Tavat.
 - Formato: parágrafos curtos e listas simples. Sem tabelas largas e sem títulos."""
 
-_DOCS: dict = {"text": "", "at": 0.0}
 _redis: Redis | None = None
-
-
-async def docs_text() -> str:
-    """Documentação em texto puro, servida pelo web. Cache de 10 minutos; se falhar, usa a última cópia."""
-    now = time.monotonic()
-    if _DOCS["text"] and now - _DOCS["at"] < 600:
-        return _DOCS["text"]
-    try:
-        async with httpx.AsyncClient(timeout=10) as http:
-            r = await http.get(get_settings().docs_source_url)
-            r.raise_for_status()
-            _DOCS.update(text=r.text, at=now)
-    except Exception:   # noqa: BLE001
-        log.warning("Documentação indisponível em %s", get_settings().docs_source_url)
-        if not _DOCS["text"]:
-            return ""
-    return _DOCS["text"]
-
-
-def _resolve(node, spec: dict, depth: int = 0):
-    """Troca $ref pelos esquemas de components, até 4 níveis (o bastante para ler os campos)."""
-    if isinstance(node, dict):
-        ref = node.get("$ref")
-        if ref and ref.startswith("#/components/schemas/"):
-            if depth >= 4:
-                return {"type": "object", "title": ref.rsplit("/", 1)[-1]}
-            return _resolve(spec["components"]["schemas"][ref.rsplit("/", 1)[-1]], spec, depth + 1)
-        return {k: _resolve(v, spec, depth) for k, v in node.items()}
-    if isinstance(node, list):
-        return [_resolve(v, spec, depth) for v in node]
-    return node
-
-
-def _tools(request: Request, actions: list[dict]):
-    spec = request.app.openapi()
-
-    @beta_async_tool
-    async def listar_endpoints(tag: str = "") -> str:
-        """Lista os endpoints da API da Tavat (método, caminho, seção e resumo), lidos do OpenAPI real.
-
-        Args:
-            tag: filtra por seção (auth, tenants, escalas, planner, marketplace, onboarding, assistant, docs, infra). Vazio = todas.
-        """
-        out = []
-        for path, ops in spec["paths"].items():
-            for method, op in ops.items():
-                tags = op.get("tags") or []
-                if "admin" in tags or (tag and tag not in tags):
-                    continue
-                desc = (op.get("description") or "").strip().split("\n")[0]
-                out.append(f"{method.upper()} /api{path} [{', '.join(tags)}] {op.get('summary', '')}"
-                           + (f": {desc}" if desc else ""))
-        return "\n".join(out) or "Nenhum endpoint nessa seção."
-
-    @beta_async_tool
-    async def ver_endpoint(method: str, path: str) -> str:
-        """Detalhes de um endpoint: parâmetros, corpo e respostas, com os esquemas resolvidos.
-
-        Args:
-            method: GET, POST, PUT, PATCH ou DELETE.
-            path: caminho como aparece em listar_endpoints (com ou sem o prefixo /api).
-        """
-        p = path.removeprefix("/api") or "/"
-        op = spec["paths"].get(p, {}).get(method.lower())
-        if not op or "admin" in (op.get("tags") or []):
-            return "Endpoint não encontrado. Use listar_endpoints para ver os caminhos."
-        return json.dumps(_resolve(op, spec), ensure_ascii=False)[:12000]
-
-    @beta_async_tool
-    async def sugerir_pedido(titulo: str, descricao: str) -> str:
-        """Mostra o botão "Registrar como sugestão" para algo que a Tavat ainda não faz. A pessoa confirma.
-
-        Args:
-            titulo: título curto do pedido (até 120 caracteres), ex.: "Colaborador escolher a própria folga".
-            descricao: o que a pessoa quer e por quê, em 1 a 3 frases.
-        """
-        if not any(a["type"] == "request" for a in actions):
-            actions.append({"type": "request", "title": titulo.strip()[:120], "description": descricao.strip()[:1500]})
-        return "Botão mostrado para a pessoa confirmar."
-
-    return [listar_endpoints, ver_endpoint, sugerir_pedido]
 
 
 async def _who(claims: dict) -> str:
@@ -175,57 +89,43 @@ async def _count_today(sub: str) -> int:
 @router.get("/status")
 async def help_status() -> dict:
     """Se o chat da documentação está ligado (precisa da chave do Claude). Público."""
-    return {"ai": ai.enabled(), "daily_limit": get_settings().docs_ai_daily_limit}
+    return {"ai": await ai.enabled(), "daily_limit": get_settings().docs_ai_daily_limit}
 
 
-class HelpIn(BaseModel):
-    messages: list[ChatMsg] = Field(min_length=1, max_length=20)
+class HelpIn(ai.chat.ChatIn):
     page: str | None = Field(None, max_length=200, description="Caminho da página aberta, ex.: /docs/escalas/gerar")
 
 
 @router.post("/assistant")
 async def help_assistant(body: HelpIn, request: Request, claims: dict = Depends(current_claims)):
     """Pergunta ao agente da documentação. Só para quem está logado; limite diário por pessoa."""
-    if not ai.enabled():
+    key = await ai.keys.resolve()
+    if key is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "A IA da documentação está desligada.")
     s = get_settings()
     if await _count_today(claims["sub"]) > s.docs_ai_daily_limit:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
                             f"Você chegou ao limite de {s.docs_ai_daily_limit} perguntas por hoje. A busca continua aberta.")
-    docs = await docs_text()
     who = await _who(claims)
-    actions: list[dict] = []
-    messages = [{"role": m.role, "content": m.text} for m in body.messages]
-    while messages and messages[0]["role"] != "user":
-        messages = messages[1:]
-    if not messages:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Envie uma pergunta.")
-    system = [
-        {"type": "text", "text": SYSTEM},
-        {"type": "text", "text": f"<documentacao>\n{docs or '(documentação indisponível agora)'}\n</documentacao>",
-         "cache_control": {"type": "ephemeral"}},
-        {"type": "text", "text": f"Hoje é {date.today().isoformat()}. Quem pergunta: {who}."
-                                 + (f" Página aberta: {body.page}." if body.page else "")},
-    ]
-    runner = ai.client().beta.messages.tool_runner(
-        model=s.claude_model,
-        max_tokens=4000,
-        system=system,
-        tools=_tools(request, actions),
-        messages=messages,
-        max_iterations=6,
-        output_config={"effort": s.docs_effort},
-        betas=[ai.FALLBACK_BETA],
-        fallbacks="default",
+    ctx = ToolContext(claims, request=request)
+    return await ai.chat.respond(
+        request, body, claims=claims, use="docs", tenant_id=None, actions=ctx.actions,
+        refusal_reply="Não consigo ajudar com esse pedido.", tool_labels=docs_tools.LABELS,
+        run={
+            "key": key,
+            "system": await ai.knowledge.system(
+                SYSTEM,
+                ai.knowledge.docs_block(await ai.knowledge.docs_text()),
+                dynamic=f"Hoje é {date.today().isoformat()}. Quem pergunta: {who}."
+                        + (f" Página aberta: {body.page}." if body.page else ""),
+            ),
+            "tools": docs_tools.tools(ctx),
+            "max_tokens": 4000,
+            "max_iterations": 6,
+            "effort": s.docs_effort,
+            "error_message": "A IA não respondeu. Tente de novo.",
+        },
     )
-    try:
-        final = await runner.until_done()
-    except Exception as exc:   # noqa: BLE001
-        log.exception("Falha no agente da documentação")
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "A IA não respondeu. Tente de novo.") from exc
-    if final.stop_reason == "refusal":
-        return {"reply": "Não consigo ajudar com esse pedido.", "actions": []}
-    return {"reply": ai.text_of(final).strip(), "actions": actions}
 
 
 class RequestIn(BaseModel):

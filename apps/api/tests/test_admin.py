@@ -120,7 +120,7 @@ async def test_activity_has_no_personal_data(client, h):
         assert name not in text
 
 
-async def test_opportunities_staff_and_extend(client, h):
+async def test_opportunities_staff_and_extend(client, h, no_ai_key):
     ops = (await client.get("/admin/opportunities", headers=h("tavat"))).json()
     assert any(o["title"] == "Vendedora para sábado" for o in ops)
     staff = (await client.get("/admin/staff", headers=h("tavat"))).json()
@@ -138,5 +138,5 @@ async def test_opportunities_staff_and_extend(client, h):
     assert (await client.post(f"/admin/tenants/{tid}/extend", headers=h("rh_a"), json={"hours": 48})).status_code == 403
     # sem chave do Claude o assistente responde 503, e só a equipe Tavat chega até ele
     assert (await client.get("/admin/assistant/status", headers=h("tavat"))).json() == {"enabled": False}
-    assert (await client.post("/admin/assistant", headers=h("rh_a"), json={"messages": [{"role": "user", "text": "oi"}]})).status_code == 403
-    assert (await client.post("/admin/assistant", headers=h("tavat"), json={"messages": [{"role": "user", "text": "oi"}]})).status_code == 503
+    assert (await client.post("/admin/assistant", headers=h("rh_a"), json={"message": "oi"})).status_code == 403
+    assert (await client.post("/admin/assistant", headers=h("tavat"), json={"message": "oi"})).status_code == 503

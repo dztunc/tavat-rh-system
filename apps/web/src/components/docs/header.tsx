@@ -127,7 +127,11 @@ function SearchModal({ initial, onClose }: { initial: { q: string; ask: boolean 
     const t = text.trim();
     if (!t) return;
     setAnswer({ q: t, busy: true });
-    try { setAnswer({ q: t, msg: await askDocs([{ role: "user", text: t }], location.pathname), busy: false }); }
+    try {
+      const r = await askDocs(t, null, location.pathname,
+        (soFar) => setAnswer({ q: t, msg: { role: "assistant", text: soFar }, busy: true }));
+      setAnswer({ q: t, msg: r.msg, busy: false });
+    }
     catch (e) { setAnswer({ q: t, err: (e as Error).message || "A IA não respondeu.", busy: false }); }
   }
 

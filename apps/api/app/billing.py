@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 
-FEATURE_LABEL = {"planejamento": "planejamento de cenários", "assistente_ia": "assistente de escalas com IA",
+FEATURE_LABEL = {"planejamento": "planejamento de cenários", "assistente_ia": "assistente da empresa com IA",
                  "escala": "escala automática"}
 # O marketplace não é recurso de plano: é ativado à parte (marketplace.activations).
 

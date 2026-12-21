@@ -52,8 +52,11 @@ Usuários de teste (senha `tavat123`), todos em http://app.localhost:8090:
 
 Primeiro acesso de quem ainda não tem senha: Diego (628.194.821-12), com o código que o RH gera em Colaboradores.
 
-Claude (atendimento da landing e assistente de escalas): defina `ANTHROPIC_API_KEY` no `.env`
-e rode `docker compose up -d`. Sem chave, a landing usa o roteiro local e o assistente fica desligado.
+Claude (assistentes e atendimento da landing): coloque a chave pela tela. A da plataforma fica no backoffice,
+em **Uso da IA**, e cada empresa pode pôr a sua em **IA** (só o admin dela). Com a chave da empresa, o assistente
+dela usa a conta dela na Anthropic, sem os limites de perguntas do plano. As chaves ficam cifradas com
+`AI_KEYS_SECRET`, obrigatório fora do desenvolvimento. `ANTHROPIC_API_KEY` no `.env` continua valendo como última
+alternativa. Sem chave nenhuma, a landing usa o roteiro local e os assistentes ficam desligados.
 Modelo em `CLAUDE_MODEL` (padrão `claude-opus-5-5`), com fallback do servidor ativado para recusas.
 
 Comandos úteis:

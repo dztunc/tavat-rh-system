@@ -10,6 +10,7 @@ x-api-env: &api-env
   REDIS_URL: redis://redis:6379/0
   APP_ENV: ${APP_ENV:-production}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  AI_KEYS_SECRET: ${AI_KEYS_SECRET:-}
   CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-opus-5-5}
   CORS_ORIGINS: https://${APP_DOMAIN}
   CLICKUP_API_TOKEN: ${CLICKUP_API_TOKEN:-}

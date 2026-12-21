@@ -30,7 +30,10 @@ class Settings(BaseSettings):
     client_ip_header: str = ""
 
     # Claude (atendimento da landing e assistente de escalas). Sem chave, a landing usa o roteiro local.
+    # A chave também pode ser posta pela tela (backoffice e cada empresa), cifrada com AI_KEYS_SECRET; o .env é a
+    # última alternativa (app/ai/keys.py). Fora do desenvolvimento, AI_KEYS_SECRET é obrigatório para guardar chaves.
     anthropic_api_key: str = ""
+    ai_keys_secret: str = ""
     claude_model: str = "claude-opus-5-5"
     onboarding_effort: str = "low"
     assistant_effort: str = "medium"

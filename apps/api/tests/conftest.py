@@ -77,6 +77,16 @@ def h(tokens):
     return lambda name: auth(tokens[name])
 
 
+@pytest.fixture
+def no_ai_key(monkeypatch):
+    """IA desligada mesmo que alguém tenha posto uma chave do Claude pela tela no banco local."""
+    from app.ai import keys
+
+    async def none(tenant_id=None):
+        return None
+    monkeypatch.setattr(keys, "resolve", none)
+
+
 # Webhook de cobrança assíncrono (Fase 2, ADR-008): nos testes o endpoint não manda o job para o Redis (o worker em
 # Docker usa o mesmo Redis e o mesmo banco e disputaria o evento). O teste roda o job ele mesmo, como faria o worker.
 @pytest.fixture(autouse=True)

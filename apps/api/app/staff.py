@@ -27,6 +27,7 @@ PERMISSIONS: dict[str, tuple[str, ...]] = {
     "verification.review": ("owner", "verification", "cs"),
     "verification.types": ("owner", "verification"),
     "legal.publish": ("owner",),
+    "ai.key": ("owner", "it"),                                     # chave do Claude da plataforma
     "project.edit": ("owner", "it", "finance"),                    # central do projeto: criar e editar itens
     "project.decide": ("owner",),                                  # registrar a decisão de um item
 }

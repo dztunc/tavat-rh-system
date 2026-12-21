@@ -4,19 +4,14 @@ from functools import lru_cache
 
 import anthropic
 
-from ..config import get_settings
-
 # Se o modelo principal recusar por política, a API repete no modelo de reserva indicado pela Anthropic.
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
-def enabled() -> bool:
-    return bool(get_settings().anthropic_api_key)
-
-
-@lru_cache
-def client() -> anthropic.AsyncAnthropic:
-    return anthropic.AsyncAnthropic(api_key=get_settings().anthropic_api_key, timeout=60.0, max_retries=2)
+@lru_cache(maxsize=64)
+def client(api_key: str) -> anthropic.AsyncAnthropic:
+    """Um cliente por chave (a da empresa, a da plataforma ou a do .env; veja app.ai.keys)."""
+    return anthropic.AsyncAnthropic(api_key=api_key, timeout=60.0, max_retries=2)
 
 
 def text_of(message) -> str:

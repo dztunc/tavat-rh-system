@@ -12,7 +12,8 @@ from datetime import date
 from uuid import UUID
 
 from anthropic.lib.tools import beta_async_tool
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field
 
 from .. import ai
 from ..auth import current_claims
@@ -117,7 +118,7 @@ def _tools(claims: dict, actions: list[dict]):
 async def assistant_status(claims: dict = Depends(current_claims)):
     async with user_tx(claims) as conn:
         await _require(conn)
-    return {"enabled": ai.enabled()}
+    return {"enabled": await ai.enabled()}
 
 
 TOOL_LABELS = {"suggest_extend": "Preparando a prorrogação…", "suggest_open_tenant": "Apontando a empresa…"}
@@ -127,14 +128,13 @@ TOOL_LABELS = {"suggest_extend": "Preparando a prorrogação…", "suggest_open_
 async def admin_assistant(body: ai.chat.ChatIn, request: Request, claims: dict = Depends(current_claims)):
     async with user_tx(claims) as conn:
         await _require(conn)
-    if not ai.enabled():
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
-                            "Assistente indisponível: configure ANTHROPIC_API_KEY no .env da API.")
+    key = await ai.keys.require()
     actions: list[dict] = []
     return await ai.chat.respond(
         request, body, claims=claims, use="admin_assistant", tenant_id=None, actions=actions,
         refusal_reply="Não consigo ajudar com esse pedido.", tool_labels=TOOL_LABELS,
         run={
+            "key": key,
             "system": await ai.knowledge.system(SYSTEM, dynamic=f"Hoje é {date.today().isoformat()}."),
             "tools": _tools(claims, actions),
             "max_tokens": 6000,
@@ -154,6 +154,34 @@ async def ai_usage(days: int = 30, claims: dict = Depends(current_claims)):
     for r in rows:
         r["cost_usd"] = cost_usd(r)
     return rows
+
+
+class AiKeyIn(BaseModel):
+    api_key: str = Field(min_length=1, max_length=400)
+
+
+@router.get("/ai/key")
+async def get_platform_key(claims: dict = Depends(current_claims)):
+    """A chave do Claude da plataforma: se há uma posta pela tela (só o final) e qual está valendo (tela ou .env)."""
+    async with user_tx(claims) as conn:
+        await _require(conn)
+    return await ai.keys.describe(None)
+
+
+@router.put("/ai/key")
+async def put_platform_key(body: AiKeyIn, claims: dict = Depends(current_claims)):
+    """Coloca ou troca a chave da plataforma, usada pelas empresas sem chave própria e pelos chats da documentação,
+    do cadastro e do backoffice. Testada na Anthropic antes de ser guardada (cifrada)."""
+    async with user_tx(claims) as conn:
+        await _require(conn, "ai.key")
+    return await ai.keys.save(None, body.api_key, claims["sub"])
+
+
+@router.delete("/ai/key")
+async def delete_platform_key(claims: dict = Depends(current_claims)):
+    async with user_tx(claims) as conn:
+        await _require(conn, "ai.key")
+    return await ai.keys.remove(None, claims["sub"])
 
 
 def cost_usd(r: dict) -> float:

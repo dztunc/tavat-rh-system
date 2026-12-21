@@ -15,6 +15,7 @@ from fastapi import HTTPException, status
 
 from ..config import get_settings
 from . import claude as _client
+from .keys import Key
 from .usage import Usage
 
 log = logging.getLogger("tavat.ai")
@@ -38,7 +39,7 @@ class ChatResult:
     new_messages: list[dict] = field(default_factory=list)   # a pergunta e tudo o que veio depois, para guardar
 
 
-async def events(*, use: str, system: list[dict], tools: list, messages: list[dict], max_tokens: int,
+async def events(*, use: str, key: Key, system: list[dict], tools: list, messages: list[dict], max_tokens: int,
                  max_iterations: int, effort: str, tenant_id: UUID | None = None, user_id: str | None = None,
                  error_message: str = "O assistente não respondeu. Tente de novo.") -> AsyncIterator[dict]:
     """Eventos da resposta: {"type": "text", "text"}, {"type": "tool", "name"} e, por último, {"type": "done",
@@ -46,10 +47,11 @@ async def events(*, use: str, system: list[dict], tools: list, messages: list[di
     anterior às ferramentas, ou de um modelo trocado pela reserva no meio). Falha vira HTTPException; quem transmite
     converte em um evento de erro.
 
-    `messages` é o histórico inteiro, terminando na pergunta nova; o histórico guardado não é alterado."""
-    usage = Usage(use, tenant_id, user_id)
+    `messages` é o histórico inteiro, terminando na pergunta nova; o histórico guardado não é alterado. `key` é a
+    chave escolhida por app.ai.keys (a da empresa, a da plataforma ou a do .env)."""
+    usage = Usage(use, tenant_id, user_id, own_key=key.own)
     new_messages = [_jsonable(messages[-1])]
-    runner = _client.client().beta.messages.tool_runner(
+    runner = _client.client(key.value).beta.messages.tool_runner(
         model=get_settings().claude_model,
         max_tokens=max_tokens,
         system=system,

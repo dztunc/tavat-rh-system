@@ -54,6 +54,22 @@ Se você pedir, ele explica como fazer na tela.
   assistente avisa; respostas que falharam não contam.
 - Com o plano vencido, responde "O período do plano terminou".
 
+## Chave própria do Claude
+
+O admin da empresa pode colocar a chave da empresa na Anthropic em **IA**, no menu da empresa. Com ela:
+
+- o assistente da empresa usa a conta da empresa na Anthropic, e o custo das perguntas é cobrado nessa conta;
+- os limites de perguntas do plano deixam de valer (o plano ainda precisa incluir o assistente).
+
+A chave é testada na Anthropic antes de ser guardada e fica cifrada. Depois de salva, a tela mostra só os 4
+últimos caracteres: para trocar, cole uma nova. Ao remover a chave, o assistente volta a usar a da Tavat, com os
+limites do plano.
+
+:::api assistant PUT /tenants/{tenant_id}/ai/key
+Coloca ou troca a chave do Claude da empresa (só o admin). `GET` mostra o final da chave e qual está em uso;
+`DELETE` remove.
+:::
+
 :::api assistant POST /tenants/{tenant_id}/assistant
 Envia a pergunta e o id da conversa e recebe a resposta e as ações (rascunhos criados). Com
 `Accept: text/event-stream`, a resposta chega em streaming.

@@ -1,7 +1,8 @@
 """Limites de uso da IA por plano (docs/plano-ia-assistente-geral.md, seção 3.7): perguntas por pessoa por dia e
 por empresa por mês, contadas em platform.ai_usage (dia e mês no horário de Brasília). Respostas com erro não
 contam. O plano troca o padrão pelas chaves ia_perguntas_dia e ia_perguntas_mes de billing.plans.features;
-0 = sem limite."""
+0 = sem limite. Com a chave da própria empresa (app.ai.keys), o custo é dela: os limites não valem e essas
+perguntas não contam."""
 
 from uuid import UUID
 
@@ -29,7 +30,7 @@ async def used(tenant_id: UUID, user_id: str, use: str) -> tuple[int, int]:
                         and u.created_at >= date_trunc('day', b.local) at time zone 'America/Sao_Paulo') as today,
                       count(*) as month
                from platform.ai_usage u, b
-               where u.tenant_id = $1 and u.use = $3 and u.outcome <> 'error'
+               where u.tenant_id = $1 and u.use = $3 and u.outcome <> 'error' and not u.own_key
                  and u.created_at >= date_trunc('month', b.local) at time zone 'America/Sao_Paulo'""",
             tenant_id, user_id, use)
     return row["today"], row["month"]

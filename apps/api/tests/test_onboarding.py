@@ -14,7 +14,7 @@ EMP = {"nome": "Otávio Dono", "emp": "Loja Nova Teste", "seg": "Moda", "size": 
        "email": "otavio@example.com", "tel": "(62) 98888-7777", "termos": "Aceito"}
 
 
-async def test_turn_without_key_falls_back(client):
+async def test_turn_without_key_falls_back(client, no_ai_key):
     r = await client.post("/onboarding/turn", json={"flow": "pro", "field": "nome", "question": "Seu nome?",
                                                     "value": "Ana"})
     assert r.status_code == 200 and r.json() == {"enabled": False}

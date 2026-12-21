@@ -120,7 +120,7 @@ async def test_activity_has_no_personal_data(client, h):
         assert name not in text
 
 
-async def test_opportunities_staff_and_extend(client, h):
+async def test_opportunities_staff_and_extend(client, h, no_ai_key):
     ops = (await client.get("/admin/opportunities", headers=h("tavat"))).json()
     assert any(o["title"] == "Vendedora para sábado" for o in ops)
     staff = (await client.get("/admin/staff", headers=h("tavat"))).json()

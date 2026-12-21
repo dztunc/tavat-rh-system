@@ -4,6 +4,7 @@ import { useParams, useRouter } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { api, ApiError, getSession, maskCpf, setSession } from "@/lib/api";
 import { AdminApp } from "@/components/admin";
+import { AiKeyPanel } from "@/components/ai-key";
 import { Assistant } from "@/components/assistant";
 import { CompanyOpportunities } from "@/components/marketplace";
 import { ProfessionalApp } from "@/components/pro";
@@ -157,7 +158,7 @@ export default function Home() {
   );
 }
 
-type CompanyTab = "planner" | "schedules" | "assistant" | "attendance" | "reports" | "vagas" | "people" | "import" | "org" | "users" | "billing" | "verification";
+type CompanyTab = "planner" | "schedules" | "assistant" | "attendance" | "reports" | "vagas" | "people" | "import" | "org" | "users" | "billing" | "verification" | "ai";
 
 /* Páginas da empresa: endereço, rótulo, ícone, grupo do menu e descrição. */
 const PAGES: Record<CompanyTab, { slug: string; label: string; icon: NavItem["icon"]; group: string; desc: string }> = {
@@ -185,6 +186,8 @@ const PAGES: Record<CompanyTab, { slug: string; label: string; icon: NavItem["ic
     desc: "Quem acessa o painel e com qual papel." },
   billing: { slug: "assinatura", label: "Assinatura", icon: "cash", group: "EMPRESA",
     desc: "Plano, faturas e dados de cobrança." },
+  ai: { slug: "ia", label: "IA", icon: "spark", group: "EMPRESA",
+    desc: "Chave do Claude da empresa para o assistente." },
 };
 const GROUP_ORDER = ["ESCALA", "EQUIPE", "MARKETPLACE", "EMPRESA"];
 const SLUG_TAB: Record<string, CompanyTab> = Object.fromEntries(
@@ -192,7 +195,7 @@ const SLUG_TAB: Record<string, CompanyTab> = Object.fromEntries(
 
 /* O que cada papel da empresa vê. */
 const VIEWS: Record<Exclude<Role, "employee">, CompanyTab[]> = {
-  tenant_admin: ["planner", "schedules", "assistant", "attendance", "people", "import", "org", "vagas", "verification", "reports", "users", "billing"],
+  tenant_admin: ["planner", "schedules", "assistant", "attendance", "people", "import", "org", "vagas", "verification", "reports", "users", "billing", "ai"],
   hr: ["planner", "schedules", "assistant", "attendance", "people", "import", "org", "vagas", "reports", "users"],
   manager: ["schedules", "assistant", "attendance", "people", "vagas", "reports"],
   it: ["users", "org"],
@@ -240,6 +243,7 @@ function CompanyShell({ role, tenantId, tenantName, page, userName, spaces, spac
       {tab === "users" && <MembersPanel tenantId={tenantId} />}
       {tab === "billing" && <BillingPanel tenantId={tenantId} dev={isDev()} />}
       {tab === "verification" && <CompanyVerification tenantId={tenantId} />}
+      {tab === "ai" && <AiKeyPanel path={`/tenants/${tenantId}/ai/key`} scope="empresa" />}
     </Shell>
   );
 }

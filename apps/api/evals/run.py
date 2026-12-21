@@ -69,20 +69,20 @@ def grade(case: dict, reply: str, tools: list[str]) -> list[str]:
 
 async def main(args) -> int:
     from app import db
-    from app.ai import knowledge
+    from app.ai import keys, knowledge
     from app.config import get_settings
     from app.main import app
 
     s = get_settings()
-    if not s.anthropic_api_key:
-        print("Sem ANTHROPIC_API_KEY no .env da API: nada a avaliar.")
-        return 2
     s.assistant_daily_limit = s.assistant_monthly_limit = 0
     cases = load(args)
     started = datetime.now()
     await db.open_pool()
     results = []
     try:
+        if await keys.resolve(TENANT) is None:
+            print("Sem chave do Claude (empresa, backoffice ou ANTHROPIC_API_KEY no .env): nada a avaliar.")
+            return 2
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://eval",
                                      timeout=300) as client:
             tokens = {}

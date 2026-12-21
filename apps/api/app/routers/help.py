@@ -89,7 +89,7 @@ async def _count_today(sub: str) -> int:
 @router.get("/status")
 async def help_status() -> dict:
     """Se o chat da documentação está ligado (precisa da chave do Claude). Público."""
-    return {"ai": ai.enabled(), "daily_limit": get_settings().docs_ai_daily_limit}
+    return {"ai": await ai.enabled(), "daily_limit": get_settings().docs_ai_daily_limit}
 
 
 class HelpIn(ai.chat.ChatIn):
@@ -99,7 +99,8 @@ class HelpIn(ai.chat.ChatIn):
 @router.post("/assistant")
 async def help_assistant(body: HelpIn, request: Request, claims: dict = Depends(current_claims)):
     """Pergunta ao agente da documentação. Só para quem está logado; limite diário por pessoa."""
-    if not ai.enabled():
+    key = await ai.keys.resolve()
+    if key is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "A IA da documentação está desligada.")
     s = get_settings()
     if await _count_today(claims["sub"]) > s.docs_ai_daily_limit:
@@ -111,6 +112,7 @@ async def help_assistant(body: HelpIn, request: Request, claims: dict = Depends(
         request, body, claims=claims, use="docs", tenant_id=None, actions=ctx.actions,
         refusal_reply="Não consigo ajudar com esse pedido.", tool_labels=docs_tools.LABELS,
         run={
+            "key": key,
             "system": await ai.knowledge.system(
                 SYSTEM,
                 ai.knowledge.docs_block(await ai.knowledge.docs_text()),

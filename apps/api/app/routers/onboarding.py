@@ -78,12 +78,13 @@ async def public_plans():
 
 @router.get("/status")
 async def onboarding_status():
-    return {"enabled": ai.enabled()}
+    return {"enabled": await ai.enabled()}
 
 
 @router.post("/turn", dependencies=[Depends(limit("onb-turn", 40, 600))])
 async def turn(body: TurnIn):
-    if not ai.enabled():
+    key = await ai.keys.resolve()
+    if key is None:
         return {"enabled": False}
     s = get_settings()
     # Só o texto da conversa; nenhum dado já preenchido (CPF, telefone...) vai para o modelo.
@@ -96,7 +97,7 @@ async def turn(body: TurnIn):
     )
     usage = ai.Usage("onboarding")
     try:
-        msg = await ai.client().beta.messages.create(
+        msg = await ai.client(key.value).beta.messages.create(
             model=s.claude_model,
             max_tokens=1024,
             system=await ai.knowledge.system(SYSTEM),

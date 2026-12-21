@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { createContext, useContext, useState } from "react";
 import { api, askStream } from "@/lib/api";
 import { TwoFactorPanel } from "./account";
+import { AiKeyPanel } from "./ai-key";
 import { Icon, initials, Kpi, PageHead, Panel, Shell, type NavGroup } from "./shell";
 import { Alert, brl, errMsg, fmtDate, Modal, useApi } from "./ui";
 import { AdminDocTypes, AdminVerification } from "./verification";
@@ -115,7 +116,7 @@ export function AdminApp({ page, role, userName, spaces, spaceKey, onSpace, onLo
       {slug === "equipe" && <AdminStaff />}
       {slug === "atividade" && <AdminActivityPage />}
       {slug === "pedidos" && <AdminRequests role={role} />}
-      {slug === "ia" && <AdminAiUsage />}
+      {slug === "ia" && <AdminAiUsage canEditKey={can("ai.key")} />}
       {slug === "faturas" && <AdminInvoices />}
       {slug === "verificacao" && <AdminVerification />}
       {slug === "tipos-documento" && <AdminDocTypes canEdit={can("verification.types")} />}
@@ -682,7 +683,7 @@ function AdminAssistant({ userName }: { userName: string }) {
         {!msgs.length && (
           <div className="bot"><p>Olá, {userName.split(" ")[0]}. Posso achar demonstrações perto do fim, comparar planos, resumir o marketplace e o que as empresas andam fazendo.</p></div>
         )}
-        {off && <div className="alert info small">Assistente desligado: falta a chave do Claude (ANTHROPIC_API_KEY) no .env da API.</div>}
+        {off && <div className="alert info small">Assistente desligado: falta a chave do Claude. Coloque a chave da plataforma em Uso da IA.</div>}
         {msgs.map((m, i) => m.role === "user"
           ? <div key={i} className="me">{m.text}</div>
           : (
@@ -1268,16 +1269,18 @@ function AdminRequests({ role }: { role: string }) {
 // ---------------------------------------------------------------- uso da IA (fase 6 do plano da IA)
 type AiUsage = { tenant_id: string | null; tenant_name: string | null; use: string; questions: number; errors: number;
   refusals: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number;
-  cache_hit_pct: number | null; avg_duration_ms: number | null; last_at: string; cost_usd: number };
+  cache_hit_pct: number | null; avg_duration_ms: number | null; last_at: string; cost_usd: number; own_key: boolean };
 const AI_USE: Record<string, string> = { assistant: "Assistente da empresa", admin_assistant: "Backoffice", docs: "Documentação",
   onboarding: "Cadastro do site" };
 
 /** Uso da IA por empresa e assistente: perguntas, falhas, cache e custo estimado. Só números, sem o texto das conversas. */
-function AdminAiUsage() {
+function AdminAiUsage({ canEditKey }: { canEditKey: boolean }) {
   const [days, setDays] = useState(30);
   const r = useApi<AiUsage[]>(`/admin/ai-usage?days=${days}`);
   const rows = r.data ?? [];
   const sum = (k: keyof AiUsage) => rows.reduce((a, x) => a + (Number(x[k]) || 0), 0);
+  // Custo da Tavat: sem as perguntas feitas com a chave da própria empresa (o custo é dela).
+  const tavatCost = rows.reduce((a, x) => a + (x.own_key ? 0 : x.cost_usd), 0);
   const prompt = sum("input_tokens") + sum("cache_read_tokens") + sum("cache_write_tokens");
   const usd = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
   const tok = (v: number) => v >= 1e6 ? `${(v / 1e6).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mi`
@@ -1288,7 +1291,7 @@ function AdminAiUsage() {
         desc="Perguntas, falhas, aproveitamento do cache e custo estimado, por empresa e assistente. Só números: o texto das conversas não aparece aqui." />
       <div className="kpis" style={{ marginBottom: 16 }}>
         <div className="kpi"><span className="kl">Perguntas</span><b className="kv">{sum("questions").toLocaleString("pt-BR")}</b></div>
-        <div className="kpi"><span className="kl">Custo estimado</span><b className="kv">{usd(sum("cost_usd"))}</b></div>
+        <div className="kpi"><span className="kl">Custo estimado (Tavat)</span><b className="kv">{usd(tavatCost)}</b></div>
         <div className="kpi"><span className="kl">Cache aproveitado</span><b className="kv">{prompt ? `${Math.round((100 * sum("cache_read_tokens")) / prompt)}%` : "—"}</b></div>
         <div className="kpi"><span className="kl">Falhas</span><b className="kv">{sum("errors").toLocaleString("pt-BR")}</b></div>
       </div>
@@ -1303,9 +1306,9 @@ function AdminAiUsage() {
               <th>Cache</th><th>Tempo médio</th><th>Custo</th></tr></thead>
             <tbody>
               {rows.map((x) => (
-                <tr key={`${x.tenant_id}-${x.use}`}>
+                <tr key={`${x.tenant_id}-${x.use}-${x.own_key}`}>
                   <td>{x.tenant_name ?? <span className="muted">sem empresa</span>}</td>
-                  <td>{AI_USE[x.use] ?? x.use}</td>
+                  <td>{AI_USE[x.use] ?? x.use}{x.own_key && <> <span className="tag acc" title="Pago pela empresa, fora do limite do plano">chave da empresa</span></>}</td>
                   <td>{x.questions}</td>
                   <td>{x.errors + x.refusals > 0 ? <span className="tag warn" title={`${x.refusals} recusas`}>{x.errors + x.refusals}</span> : "0"}</td>
                   <td className="small">{tok(x.input_tokens + x.cache_read_tokens + x.cache_write_tokens)} / {tok(x.output_tokens)}</td>
@@ -1321,7 +1324,11 @@ function AdminAiUsage() {
       </Panel>
       <p className="muted small" style={{ marginTop: 8 }}>
         Custo pelo preço de referência configurado na API (AI_PRICE_*), em dólares. Confira a fatura da Anthropic para o valor real.
+        Linhas com “chave da empresa” saem da conta da própria empresa e não entram no custo da Tavat.
       </p>
+      <div style={{ marginTop: 16 }}>
+        <AiKeyPanel path="/admin/ai/key" scope="plataforma" canEdit={canEditKey} />
+      </div>
     </>
   );
 }

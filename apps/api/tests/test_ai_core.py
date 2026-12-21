@@ -89,10 +89,14 @@ def claude(monkeypatch):
     """Liga a IA com um cliente falso. Cada teste usa um nome de modelo próprio para achar as suas linhas de uso."""
     model = f"teste-{uuid.uuid4().hex[:10]}"
     fake = FakeClaude([])
-    monkeypatch.setattr(ai, "enabled", lambda: True)
+    key = ai.Key("sk-ant-teste-plataforma", "plataforma")
+
+    async def resolve(tenant_id=None):
+        return key
+    monkeypatch.setattr(ai.keys, "resolve", resolve)
     # Os dois caminhos para o cliente: o executor usa o submódulo; o cadastro chama ai.client() direto.
-    monkeypatch.setattr(claude_mod, "client", lambda: fake)
-    monkeypatch.setattr(ai, "client", lambda: fake)
+    monkeypatch.setattr(claude_mod, "client", lambda api_key: fake)
+    monkeypatch.setattr(ai, "client", lambda api_key: fake)
     # Sem limite de perguntas: a suíte pergunta muitas vezes por dia (os testes de limite ligam o seu).
     from app.config import get_settings
     monkeypatch.setattr(get_settings(), "assistant_daily_limit", 0)

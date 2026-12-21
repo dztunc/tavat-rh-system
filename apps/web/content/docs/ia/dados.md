@@ -43,4 +43,8 @@ owner: time de Segurança
 Os modelos são do Claude (Anthropic), chamados pela API da Tavat. A Anthropic recebe o que vai para o modelo (tabela
 acima) para gerar a resposta.
 
+Se a empresa colocou a chave dela em **IA**, as perguntas ao assistente da empresa vão pela conta da empresa na
+Anthropic, e valem as condições dessa conta. A chave fica cifrada no banco da Tavat; nem a tela nem a equipe Tavat
+conseguem lê-la de volta.
+
 Veja também [Segurança e LGPD](/docs/seguranca).

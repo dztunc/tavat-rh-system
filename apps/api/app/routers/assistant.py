@@ -12,7 +12,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from .. import ai
 from ..ai.personas import ASSISTANT_ROLES, EMPRESA
@@ -33,10 +33,8 @@ class AssistantIn(ai.chat.ChatIn):
 
 @router.post("/tenants/{tenant_id}/assistant")
 async def assistant(tenant_id: UUID, body: AssistantIn, request: Request, claims: dict = Depends(current_claims)):
-    """Pergunta ao assistente. Com `Accept: text/event-stream`, a resposta vem em streaming (veja app.ai.chat)."""
-    if not ai.enabled():
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
-                            "Assistente indisponível: configure ANTHROPIC_API_KEY no .env da API.")
+    """Pergunta ao assistente. Com `Accept: text/event-stream`, a resposta vem em streaming (veja app.ai.chat).
+    Usa a chave do Claude da empresa, se o admin colocou uma; senão, a da plataforma."""
     async with user_tx(claims) as conn:
         roles = frozenset(r["role"] for r in await conn.fetch(
             """select role from identity.memberships
@@ -48,13 +46,16 @@ async def assistant(tenant_id: UUID, body: AssistantIn, request: Request, claims
             ent = await entitlements(conn, tenant_id)
     if not roles:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "O assistente é para a equipe de gestão da empresa")
-    await limits.check(tenant_id, claims["sub"], EMPRESA.use, ent)
+    key = await ai.keys.require(tenant_id)
+    if not key.own:   # com a chave da própria empresa, o custo é dela e o limite do plano não vale
+        await limits.check(tenant_id, claims["sub"], EMPRESA.use, ent)
 
     ctx = ToolContext(claims, tenant_id=tenant_id, request=request, roles=roles)
     return await ai.chat.respond(
         request, body, claims=claims, use=EMPRESA.use, tenant_id=tenant_id, actions=ctx.actions,
         refusal_reply=EMPRESA.refusal_reply, tool_labels=EMPRESA.labels(),
         run={
+            "key": key,
             "system": await ai.knowledge.system(
                 EMPRESA.role, THIRD_PARTY_NOTE, ai.knowledge.docs_block(await ai.knowledge.docs_text()),
                 dynamic=f"Hoje é {date.today().isoformat()}. Papéis de quem pergunta nesta empresa: "
@@ -65,6 +66,39 @@ async def assistant(tenant_id: UUID, body: AssistantIn, request: Request, claims
             "effort": get_settings().assistant_effort,
         },
     )
+
+
+class AiKeyIn(BaseModel):
+    api_key: str = Field(min_length=1, max_length=400)
+
+
+async def _require_admin(tenant_id: UUID, claims: dict) -> None:
+    async with user_tx(claims) as conn:
+        ok = await conn.fetchval("select identity.has_role($1, array['tenant_admin'])", tenant_id)
+    if not ok:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Só o administrador da empresa mexe na chave do Claude")
+
+
+@router.get("/tenants/{tenant_id}/ai/key")
+async def get_ai_key(tenant_id: UUID, claims: dict = Depends(current_claims)):
+    """Se a empresa tem chave do Claude própria (só os 4 últimos caracteres) e qual chave está valendo."""
+    await _require_admin(tenant_id, claims)
+    return await ai.keys.describe(tenant_id)
+
+
+@router.put("/tenants/{tenant_id}/ai/key")
+async def put_ai_key(tenant_id: UUID, body: AiKeyIn, claims: dict = Depends(current_claims)):
+    """Coloca ou troca a chave do Claude da empresa. Ela é testada na Anthropic antes de ser guardada (cifrada).
+    Com chave própria, o assistente da empresa sai da conta dela e os limites de perguntas do plano não valem."""
+    await _require_admin(tenant_id, claims)
+    return await ai.keys.save(tenant_id, body.api_key, claims["sub"])
+
+
+@router.delete("/tenants/{tenant_id}/ai/key")
+async def delete_ai_key(tenant_id: UUID, claims: dict = Depends(current_claims)):
+    """Remove a chave da empresa: o assistente volta a usar a da Tavat, com os limites do plano."""
+    await _require_admin(tenant_id, claims)
+    return await ai.keys.remove(tenant_id, claims["sub"])
 
 
 @router.get("/ai/conversations")

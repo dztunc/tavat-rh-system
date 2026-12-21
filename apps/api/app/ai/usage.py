@@ -22,6 +22,7 @@ class Usage:
     use: str
     tenant_id: UUID | None = None
     user_id: str | None = None
+    own_key: bool = False          # chave da própria empresa: custo dela, fora do limite do plano
     model: str = ""
     iterations: int = 0
     input_tokens: int = 0
@@ -47,10 +48,10 @@ class Usage:
                 await conn.execute(
                     """insert into platform.ai_usage (use, tenant_id, user_id, model, iterations, input_tokens,
                                                       output_tokens, cache_read_tokens, cache_write_tokens,
-                                                      duration_ms, outcome, stop_reason)
-                       values ($1, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12)""",
+                                                      duration_ms, outcome, stop_reason, own_key)
+                       values ($1, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)""",
                     self.use, self.tenant_id, self.user_id, self.model or None, self.iterations, self.input_tokens,
                     self.output_tokens, self.cache_read_tokens, self.cache_write_tokens, duration_ms, outcome,
-                    stop_reason)
+                    stop_reason, self.own_key)
         except Exception:   # noqa: BLE001
             log.warning("Uso da IA não registrado (%s, %s)", self.use, outcome, exc_info=True)

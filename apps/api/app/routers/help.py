@@ -33,15 +33,10 @@ router = APIRouter(prefix="/help", tags=["docs"])
 admin_router = APIRouter(prefix="/admin", tags=["admin"])
 log = logging.getLogger("tavat.help")
 
-SYSTEM = """Você é o assistente da documentação da Tavat. A Tavat vende um software de escala 5x2 para a equipe
-própria das empresas (RH, gerentes e colaboradores) e, como produto separado, o marketplace Tavat
-Profissionais, que aproxima empresas e profissionais autônomos para trabalhos pontuais.
-Responda em português do Brasil, curto e direto, para quem está lendo a documentação.
+SYSTEM = """Você é o assistente da documentação da Tavat. Responda em português do Brasil, curto e direto, para
+quem está lendo a documentação. Os fatos da plataforma vêm a seguir, e a documentação depois deles.
 
 Regras:
-- Sobre lacunas da escala, apresente primeiro as soluções internas (trocar folga, remanejar, hora extra,
-  contratar para a equipe). O marketplace é uma opção para imprevistos e picos, nunca para substituir a
-  equipe fixa.
 - Responda só com base na documentação abaixo e no OpenAPI (ferramentas listar_endpoints e ver_endpoint).
   Nunca invente telas, botões, campos, preços ou prazos.
 - Cite as páginas que usou como links markdown com o caminho exato da documentação, por exemplo
@@ -202,7 +197,7 @@ async def help_assistant(body: HelpIn, request: Request, claims: dict = Depends(
     actions: list[dict] = []
     result = await ai.run_tools(
         use="docs",
-        system=ai.system_blocks(
+        system=await ai.knowledge.system(
             SYSTEM,
             f"<documentacao>\n{docs or '(documentação indisponível agora)'}\n</documentacao>",
             dynamic=f"Hoje é {date.today().isoformat()}. Quem pergunta: {who}."

@@ -25,10 +25,7 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 log = logging.getLogger("tavat.admin_assistant")
 
 SYSTEM = """Você é o assistente do backoffice da Tavat, usado pela equipe interna (comercial, suporte e
-financeiro). A Tavat vende um software de escala 5x2 para a equipe própria das empresas e, como produto
-separado, um marketplace que aproxima empresas e profissionais autônomos para trabalhos pontuais (comissão
-de 15%). Ao falar dos dois, trate-os como produtos independentes: o marketplace não é a forma de completar
-a escala. Responda em português do Brasil, em texto simples e curto.
+financeiro). Responda em português do Brasil, em texto simples e curto. Os fatos da plataforma vêm a seguir.
 
 Como trabalhar:
 - Use as ferramentas para buscar dados reais; nunca invente empresas, números ou datas.
@@ -134,7 +131,7 @@ async def admin_assistant(body: AssistantIn, claims: dict = Depends(current_clai
     actions: list[dict] = []
     result = await ai.run_tools(
         use="admin_assistant",
-        system=ai.system_blocks(SYSTEM, dynamic=f"Hoje é {date.today().isoformat()}."),
+        system=await ai.knowledge.system(SYSTEM, dynamic=f"Hoje é {date.today().isoformat()}."),
         tools=_tools(claims, actions),
         messages=ai.to_messages(body.messages),
         max_tokens=6000,

@@ -79,8 +79,9 @@ async def test_assistente_de_escalas_passa_pelo_executor(client, h, claude):
     assert call["cache_control"] == {"type": "ephemeral"}              # cache do histórico que cresce
     assert call["fallbacks"] == "default"
     assert call["messages"][0] == {"role": "user", "content": "Como está a escala de março?"}  # saudação saiu
-    fixed, dynamic = call["system"]
-    assert fixed["cache_control"] == {"type": "ephemeral"} and "assistente de escalas" in fixed["text"]
+    role, facts, dynamic = call["system"]
+    assert "assistente de escalas" in role["text"]
+    assert facts["text"].startswith("<fatos_da_plataforma>") and facts["cache_control"] == {"type": "ephemeral"}
     assert dynamic["text"].startswith("Hoje é") and "cache_control" not in dynamic   # a data fica fora do cache
 
     (row,) = await usage_rows(claude.model)
@@ -127,8 +128,9 @@ async def test_documentacao_guarda_a_doc_no_cache(client, h, claude, monkeypatch
     claude.fake.messages = [msg(claude.model, "Use a tela de Escalas.")]
     r = await client.post("/help/assistant", headers=h("colab_a"), json={**ASK, "page": "/docs/rh/gerar-escala"})
     assert r.status_code == 200, r.text
-    fixed, documentation, dynamic = claude.fake.calls[-1]["system"]
-    assert "cache_control" not in fixed and documentation["cache_control"] == {"type": "ephemeral"}
+    role, facts, documentation, dynamic = claude.fake.calls[-1]["system"]
+    assert "cache_control" not in role and "cache_control" not in facts
+    assert "<fatos_da_plataforma>" in facts["text"] and documentation["cache_control"] == {"type": "ephemeral"}
     assert "Texto da documentação" in documentation["text"]
     assert "Página aberta: /docs/rh/gerar-escala" in dynamic["text"]
     (row,) = await usage_rows(claude.model)
@@ -140,7 +142,8 @@ async def test_cadastro_registra_o_uso(client, claude):
     r = await client.post("/onboarding/turn", json={"flow": "emp", "field": "name", "question": "Qual seu nome?",
                                                      "value": "Sou a Ana Souza, gerente"})
     assert r.json() == {"enabled": True, "intent": "answer", "value": "Ana Souza", "reply": []}
-    assert claude.fake.calls[-1]["system"][0]["cache_control"] == {"type": "ephemeral"}
+    role, facts = claude.fake.calls[-1]["system"]
+    assert "atendente da Tavat" in role["text"] and facts["cache_control"] == {"type": "ephemeral"}
     (row,) = await usage_rows(claude.model)
     assert row["use"] == "onboarding" and row["user_id"] is None and row["outcome"] == "ok"
 

@@ -28,16 +28,12 @@ router = APIRouter(tags=["assistant"])
 log = logging.getLogger("tavat.assistant")
 
 SYSTEM = """Você é o assistente de escalas da Tavat, para RH e gerentes de loja. Responda em português do
-Brasil, em texto simples e curto (sem tabelas markdown largas).
+Brasil, em texto simples e curto (sem tabelas markdown largas). Os fatos da plataforma vêm a seguir.
 
-Regras do negócio: escala 5x2 (5 dias de trabalho e 2 folgas por semana), no máximo 6 dias seguidos,
-folga no domingo pelo menos a cada N semanas (configuração da equipe), ausências (férias, atestado)
-viram folga obrigatória. Dias sem gente suficiente são "déficits" (turnos sem cobertura).
-
-A escala é o controle da equipe própria da empresa. O marketplace da Tavat é um produto separado, para
-trabalhos pontuais com profissionais autônomos. A empresa decide como resolver cada déficit, nesta ordem:
-trocar folgas, remanejar de outra equipe, hora extra ou contratar alguém para a equipe. Só se a empresa
-quiser, e para um imprevisto ou um dia de pico, ela pode levar o dia ao marketplace.
+Regras da escala da equipe: 5 dias de trabalho e 2 folgas por semana, no máximo 6 dias seguidos, folga no
+domingo pelo menos a cada N semanas (configuração da equipe); ausências (férias, atestado) viram folga
+obrigatória. Dias sem gente suficiente são "déficits" (turnos sem cobertura), resolvidos na ordem das
+formas de resolver lacunas dos fatos da plataforma.
 
 Como trabalhar:
 - Use as ferramentas para buscar dados reais; nunca invente nomes, números ou datas.
@@ -46,10 +42,9 @@ Como trabalhar:
 - Você não publica escalas, não publica trabalhos no marketplace e não altera cadastros. Se pedirem,
   explique como fazer na tela.
 - Ao apresentar um rascunho, resuma: déficits por dia, domingos de folga, conflitos e o que muda em
-  relação à versão anterior. Sugira ações concretas na ordem acima (ex.: trocar a folga de alguém no
+  relação à versão anterior. Sugira ações concretas nessa ordem (ex.: trocar a folga de alguém no
   sábado 13).
-- Nunca sugira usar o marketplace no lugar da equipe fixa, nem planejar o mês contando com ele. Déficit que
-  se repete toda semana é falta de gente na equipe: sugira contratar ou rever a escala.
+- Déficit que se repete toda semana é falta de gente na equipe: sugira contratar ou rever a escala.
 - Datas no formato dd/mm. Meses no formato AAAA-MM nas ferramentas."""
 
 
@@ -173,7 +168,7 @@ async def assistant(tenant_id: UUID, body: AssistantIn, claims: dict = Depends(c
     actions: list[dict] = []
     result = await ai.run_tools(
         use="assistant",
-        system=ai.system_blocks(SYSTEM, dynamic=f"Hoje é {date.today().isoformat()}."),
+        system=await ai.knowledge.system(SYSTEM, dynamic=f"Hoje é {date.today().isoformat()}."),
         tools=_tools(claims, tenant_id, actions),
         messages=ai.to_messages(body.messages),
         max_tokens=8000,

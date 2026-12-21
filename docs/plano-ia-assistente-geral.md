@@ -93,9 +93,11 @@ Os roteadores de hoje viram endpoints finos que chamam `runner` com um perfil.
 
 ### 3.2 Conhecimento
 
-1. **`fatos-da-plataforma.md`,** escrito uma vez e mantido no repositório. Contém o que é a Tavat, o que cada
-   produto faz, as regras de negócio, os limites, o vocabulário permitido e proibido, e a separação entre escala e
-   marketplace.
+1. **[fatos-da-plataforma.md](../apps/api/app/ai/fatos-da-plataforma.md),** escrito uma vez. Contém o que é a
+   Tavat, o que cada produto faz, as regras de negócio, o vocabulário permitido e proibido, e a separação entre escala
+   e marketplace. **Os números das regras não ficam no texto:** são lidos de `marketplace.rules` a cada 10 minutos
+   ([knowledge.py](../apps/api/app/ai/knowledge.py)). Pagamento e comissão, que mudam depressa, ficam com a
+   documentação.
 2. **A documentação inteira** (`/docs/llms-full.txt`, que já existe), em bloco com cache.
 3. **Contexto da pessoa,** no fim do prompt: papel, plano, página aberta e data.
 
@@ -176,9 +178,9 @@ Estes cuidados vêm da análise jurídica e entram no prompt e nos testes:
 
 | Fase | Entrega | Depende de |
 |---|---|---|
-| **0. Correção imediata** | Tirar dos quatro prompts as frases que contradizem o posicionamento (lacuna vira vaga, cobrir lacunas, abrir vaga como sugestão) | Nada. Pode sair antes da branch nova |
-| **1. Núcleo** | Pacote `ai/`, um runner para os três chats, `ai.usage` e cache nos três | Fase 0 |
-| **2. Conhecimento** | `fatos-da-plataforma.md`, montagem do prompt em camadas e teste de vocabulário | Fase 1 |
+| **0. Correção imediata** ✅ | Tirar dos quatro prompts as frases que contradizem o posicionamento (lacuna vira vaga, cobrir lacunas, abrir vaga como sugestão) | Nada. Pode sair antes da branch nova |
+| **1. Núcleo** ✅ | Pacote `ai/`, um runner para os três chats, `platform.ai_usage` e cache nos quatro usos | Fase 0 |
+| **2. Conhecimento** ✅ | `fatos-da-plataforma.md`, regras lidas do banco, montagem do prompt em camadas e teste de vocabulário | Fase 1 |
 | **3. Conversas e streaming** | Tabelas de conversa, SSE e chat do front com resposta ao vivo | Fase 1 |
 | **4. Assistente geral para empresa** | Um chat só para RH e gerente, juntando escalas e documentação, com ferramentas de marketplace, ponto, financeiro e conta | Fases 2 e 3 |
 | **5. Novos públicos** | Perfis de colaborador e de profissional | Fase 4 e revisão jurídica do item 3.4 |

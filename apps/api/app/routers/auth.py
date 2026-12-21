@@ -65,9 +65,7 @@ async def with_mfa(session: dict) -> dict:
     """Se a conta tem verificação em duas etapas, a sessão vem no nível aal1 e a tela pede o código."""
     user_id = decode_token(session["access_token"])["sub"]
     async with system_tx() as conn:
-        factor = await conn.fetchval(
-            """select id from auth.mfa_factors where user_id = $1::uuid and status = 'verified' and factor_type = 'totp'
-               order by created_at limit 1""", user_id)
+        factor = await conn.fetchval("select identity.mfa_factor($1::uuid)", user_id)
     if factor:
         session |= {"mfa_required": True, "factor_id": str(factor)}
     return session
@@ -146,8 +144,7 @@ async def mfa_disable(factor_id: str, claims: dict = Depends(current_claims)) ->
         if get_settings().staff_require_2fa and await conn.fetchval(
                 "select 1 from identity.platform_admins where user_id = $1::uuid and active", claims["sub"]):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Para a equipe Tavat, a verificação em duas etapas é obrigatória")
-        if not await conn.fetchval("select 1 from auth.mfa_factors where id = $1::uuid and user_id = $2::uuid",
-                                   factor_id, claims["sub"]):
+        if not await conn.fetchval("select identity.mfa_factor($2::uuid, $1::uuid)", factor_id, claims["sub"]):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Fator não encontrado")
         await gotrue.admin_delete_factor(claims["sub"], factor_id)
         await conn.execute(
@@ -159,8 +156,7 @@ async def mfa_disable(factor_id: str, claims: dict = Depends(current_claims)) ->
 
 async def revoke_sessions(conn, user_id) -> None:
     """Encerra todas as sessões da conta (vale no próximo refresh; o token atual expira em até 1 h)."""
-    await conn.execute("delete from auth.refresh_tokens where user_id = $1::text", str(user_id))
-    await conn.execute("delete from auth.sessions where user_id = $1::uuid", str(user_id))
+    await conn.execute("select identity.revoke_sessions($1::uuid)", str(user_id))
 
 
 class ForgotIn(BaseModel):

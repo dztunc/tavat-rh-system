@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from .. import staff
 from ..auth import current_claims
-from ..db import pool, system_tx, user_tx
+from ..db import system_tx, user_tx
 from ..ratelimit import client_ip
 
 router = APIRouter(tags=["legal"])
@@ -19,7 +19,7 @@ LOGIN_KINDS = ("terms", "privacy")   # aceitos no login; os do marketplace são 
 @router.get("/legal/{kind}")
 async def current_document(kind: Kind) -> dict:
     """Versão vigente (pública: as páginas /termos e /privacidade leem daqui)."""
-    async with pool().acquire() as conn:
+    async with system_tx() as conn:
         row = await conn.fetchrow(
             """select id, kind, version, title, summary, body_md, published_at from platform.legal_documents
                where kind = $1 and published_at is not null order by published_at desc limit 1""", kind)

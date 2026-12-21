@@ -7,6 +7,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+    # Cada transação assume um papel com privilégio mínimo (ver app/db.py). false só para o rollback.
+    db_least_privilege: bool = True
     supabase_url: str = "http://127.0.0.1:54321"
     supabase_anon_key: str = ""
     supabase_service_role_key: str = ""

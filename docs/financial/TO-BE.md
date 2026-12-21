@@ -170,8 +170,12 @@ Feito (Fase 2, etapa 1): `apps/api/app/durable.py`, aplicado primeiro à `notifi
 ## Segurança (ADR-003 e ADR-004)
 
 - Leituras do usuário: `user_tx` com RLS.
-- Escritas financeiras: contexto operacional com privilégio específico.
-- Roles com privilégio mínimo, com inventário e rollback antes de trocar o `DATABASE_URL`.
+- Escritas financeiras: `billing_tx` (papel `tavat_billing`), usado só em `routers/billing.py`.
+- Papéis com privilégio mínimo (feito na Fase 3, migração `20261221105716_papeis_privilegio_minimo`): a api e o
+  worker entram como `tavat_app` (NOINHERIT) e cada transação assume `authenticated`, `tavat_system` ou
+  `tavat_billing`. Fatura, tentativa, referências, operações, cliente e eventos do webhook: só o `tavat_billing`
+  grava, e pagamento só se insere. Auditoria só recebe inserções. O schema `auth` só por funções
+  (`identity.mfa_factor`, `identity.revoke_sessions`). Detalhes, passo na nuvem e rollback em `docs/operacao.md`.
 
 ## Critérios de aceite (resumo)
 

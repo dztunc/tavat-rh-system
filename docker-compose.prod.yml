@@ -91,7 +91,7 @@ services:
     restart: unless-stopped
     entrypoint: ["sh", "/ops/backup.sh"]
     environment:
-      DATABASE_URL: ${BACKUP_DATABASE_URL:-${DATABASE_URL}}
+      DATABASE_URL: ${BACKUP_DATABASE_URL:?defina BACKUP_DATABASE_URL (conexão direta, usuário postgres) no .env}
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
       BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-6}
       BACKUP_HEALTHCHECK_URL: ${BACKUP_HEALTHCHECK_URL:-}

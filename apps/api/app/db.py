@@ -1,10 +1,17 @@
 """Acesso ao PostgreSQL.
 
-Duas formas, e só duas:
-- `user_tx(claims)`: transação como o papel `authenticated`, com as claims do JWT.
-  É o caminho padrão de toda requisição de usuário; o RLS se aplica.
-- `system_tx()`: transação privilegiada. Só para operações que o usuário ainda não
-  pode fazer por conta própria (login por CPF, primeiro acesso). Use com parcimônia.
+A api e o worker entram como `tavat_app`, que sozinho não acessa nada: cada transação assume um papel
+(migração 20261221105716_papeis_privilegio_minimo). Três formas, e só três:
+- `user_tx(claims)`: papel `authenticated`, com as claims do JWT. É o caminho padrão de toda requisição
+  de usuário; o RLS se aplica.
+- `system_tx()`: papel `tavat_system`. Passa por cima do RLS, mas não altera o esquema, não grava fatura
+  nem pagamento e só acrescenta na auditoria. Para o que o usuário não pode fazer por conta própria
+  (login por CPF, primeiro acesso, jobs). Use com parcimônia.
+- `billing_tx()`: papel `tavat_billing`. Só a cobrança: tudo do `system_tx`, mais gravar fatura, tentativa,
+  pagamento (só inserir), referências do gateway, operações e eventos do webhook.
+
+`DB_LEAST_PRIVILEGE=false` volta ao comportamento antigo (sem trocar de papel), para o rollback com o
+DATABASE_URL do `postgres`.
 """
 
 import json
@@ -51,6 +58,25 @@ async def user_tx(claims: dict) -> AsyncIterator[asyncpg.Connection]:
 
 
 @asynccontextmanager
-async def system_tx() -> AsyncIterator[asyncpg.Connection]:
+async def _role_tx(role: str) -> AsyncIterator[asyncpg.Connection]:
     async with pool().acquire() as conn, conn.transaction():
+        if get_settings().db_least_privilege:
+            await conn.execute("select set_config('role', $1, true)", role)
         yield conn
+
+
+async def connect_system() -> asyncpg.Connection:
+    """Conexão avulsa (jobs do worker que fazem vários passos com commits próprios), já no papel tavat_system."""
+    conn = await asyncpg.connect(get_settings().database_url, statement_cache_size=0)
+    await _init_conn(conn)
+    if get_settings().db_least_privilege:
+        await conn.execute("set role tavat_system")
+    return conn
+
+
+def system_tx():
+    return _role_tx("tavat_system")
+
+
+def billing_tx():
+    return _role_tx("tavat_billing")

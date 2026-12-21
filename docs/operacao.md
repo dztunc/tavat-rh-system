@@ -40,6 +40,28 @@ Na Cloudflare, aponte `hml.tavat.com.br` para a VPS de homologação. Se ela fic
 
 Migrações são só para frente. Se uma migração der problema em produção, corrija com uma migração nova. Nunca rode `supabase db reset` fora da máquina local.
 
+## Acesso ao banco (privilégio mínimo)
+
+A api e o worker não entram no banco como `postgres`. Entram como `tavat_app`, que sozinho não lê nada. Cada transação assume um papel:
+
+| Papel | Quem usa | Pode | Não pode |
+|---|---|---|---|
+| `authenticated` | Requisição de usuário (`user_tx`) | O que o RLS deixa | Ver dados de outra empresa |
+| `tavat_system` | Login, cadastro, jobs (`system_tx`) | Ler e gravar dados, passando por cima do RLS | Criar, alterar ou apagar tabelas; gravar fatura, tentativa, pagamento ou ids do gateway; alterar ou apagar a auditoria |
+| `tavat_billing` | Só a cobrança (`billing_tx`) | Tudo do `tavat_system`, mais gravar fatura, tentativa e ids do gateway, e inserir pagamento | Alterar ou apagar pagamento; apagar fatura |
+
+As migrações continuam rodando como `postgres`. O teste `tests/test_db_roles.py` confere tudo isso. Tabela nova em `billing` faz o teste falhar até alguém decidir se ela guarda dinheiro.
+
+**Ao subir um ambiente na nuvem (uma vez por projeto):**
+
+1. Rode as migrações (`npx supabase db push`). A migração `papeis_privilegio_minimo` cria os papéis.
+2. No SQL Editor do Supabase, defina a senha: `alter role tavat_app password '<senha forte>';`. Guarde a senha no gerenciador de senhas, nunca no código.
+3. No `.env` da VPS: `DATABASE_URL=postgresql://tavat_app.<projeto>:<senha>@…pooler.supabase.com:6543/postgres`. O backup continua com o `postgres` em `BACKUP_DATABASE_URL`.
+
+Localmente a senha é `tavat_app_local`, posta pelo `supabase/seed.sql`, que só roda na máquina local.
+
+**Rollback:** `DATABASE_URL` com o `postgres` e `DB_LEAST_PRIVILEGE=false` no `.env`, e reinicie a api e o worker. Não precisa de deploy.
+
 ## Backup
 
 Há duas camadas:

@@ -8,13 +8,14 @@ import pytest
 import pytest_asyncio
 
 from app import durable, worker
-from app.config import get_settings
+
+from ..conftest import ADMIN_DATABASE_URL
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 
 async def _conn():
-    return await asyncpg.connect(get_settings().database_url, statement_cache_size=0)
+    return await asyncpg.connect(ADMIN_DATABASE_URL, statement_cache_size=0)   # preparação como postgres
 
 
 async def _msg(conn, **cols) -> uuid.UUID:

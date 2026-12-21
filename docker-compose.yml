@@ -11,7 +11,7 @@
 name: tavat
 
 x-api-env: &api-env
-  DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:postgres@host.docker.internal:55322/postgres}
+  DATABASE_URL: ${DATABASE_URL:-postgresql://tavat_app:tavat_app_local@host.docker.internal:55322/postgres}
   SUPABASE_URL: ${SUPABASE_URL:-http://host.docker.internal:55321}
   SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:?defina SUPABASE_ANON_KEY no .env}
   SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:?defina SUPABASE_SERVICE_ROLE_KEY no .env}

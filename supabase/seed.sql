@@ -218,3 +218,7 @@ insert into verification.cases (subject, tenant_id, status, submitted_at, decide
   ('company', '20000000-0000-0000-0000-000000000002', 'verified', now(), now(), 'Dados de exemplo');
 insert into verification.cases (subject, user_id, status, submitted_at, decided_at, decision_note) values
   ('professional', 'c0000000-0000-0000-0000-00000000000a', 'verified', now(), now(), 'Dados de exemplo');
+
+-- Senha local do tavat_app (a api e o worker entram com ele; ver a migração papeis_privilegio_minimo).
+-- Só no ambiente local: na nuvem a senha é definida uma vez no painel (docs/operacao.md).
+alter role tavat_app password 'tavat_app_local';

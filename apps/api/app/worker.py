@@ -16,7 +16,7 @@ from arq import Retry
 from arq.connections import RedisSettings
 from arq.cron import cron
 
-from . import durable
+from . import db, durable
 from .config import get_settings
 
 from .observability import init_sentry
@@ -40,7 +40,7 @@ async def clickup_create_task(ctx: dict, request_id: str) -> str:
     Tenta até 5 vezes (1, 2, 4, 8 min); depois marca como falha e o backoffice pode tentar de novo.
     """
     s = get_settings()
-    conn = await asyncpg.connect(s.database_url, statement_cache_size=0)
+    conn = await db.connect_system()
     try:
         r = await conn.fetchrow(
             """select r.*, t.name as tenant_name from platform.product_requests r
@@ -151,7 +151,7 @@ async def _deliver(conn, n: dict) -> str:
 async def send_notification(ctx: dict, notification_id: str) -> str:
     """Caminho rápido: envia a mensagem que acabou de entrar na fila. Falha = próxima tentativa agendada no banco."""
     s = get_settings()
-    conn = await asyncpg.connect(s.database_url, statement_cache_size=0)
+    conn = await db.connect_system()
     try:
         n = await durable.claim_one(conn, OUTBOX, notification_id)
         if n is None:
@@ -167,7 +167,7 @@ async def send_notification(ctx: dict, notification_id: str) -> str:
 async def recover_notifications(ctx: dict) -> dict:
     """Cron: envia o que ficou para trás (Redis fora, worker que caiu no meio, tentativas agendadas)."""
     s = get_settings()
-    conn = await asyncpg.connect(s.database_url, statement_cache_size=0)
+    conn = await db.connect_system()
     out: dict[str, int] = {}
     try:
         for n in await durable.claim_due(conn, OUTBOX, limit=50):
@@ -189,8 +189,7 @@ async def daily_billing_notices(ctx: dict) -> dict:
     Um aviso por empresa e tipo a cada 20 horas (se o worker reiniciar, não repete)."""
     from .notify import notify_admins
     s = get_settings()
-    conn = await asyncpg.connect(s.database_url, statement_cache_size=0)
-    await conn.set_type_codec("jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
+    conn = await db.connect_system()
     sent = {"demo": 0, "overdue": 0}
     try:
         async def once(tenant_id, template) -> bool:
@@ -242,8 +241,7 @@ async def daily_verification(ctx: dict) -> dict:
     from . import kyc
     from .notify import notify_admins, notify_user
     s = get_settings()
-    conn = await asyncpg.connect(s.database_url, statement_cache_size=0)
-    await conn.set_type_codec("jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
+    conn = await db.connect_system()
     out = {"expired_docs": 0, "expired_cases": 0, "purged": 0}
     try:
         async with conn.transaction():
@@ -287,9 +285,7 @@ async def daily_verification(ctx: dict) -> dict:
 
 
 async def _db():
-    conn = await asyncpg.connect(get_settings().database_url, statement_cache_size=0)
-    await conn.set_type_codec("jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
-    return conn
+    return await db.connect_system()
 
 
 def _webpush(sub: dict, payload: str) -> int:

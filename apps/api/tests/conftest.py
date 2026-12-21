@@ -11,7 +11,11 @@ import pytest
 import pytest_asyncio
 
 # Chaves padrão do Supabase local (públicas, iguais em toda instalação).
-os.environ.setdefault("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55322/postgres")
+# A api roda como nos containers: tavat_app, com papel por transação (senha local do supabase/seed.sql).
+os.environ.setdefault("DATABASE_URL", "postgresql://tavat_app:tavat_app_local@127.0.0.1:55322/postgres")
+# A preparação e a conferência dos testes (`db.system_tx()` dentro dos testes) roda como postgres.
+ADMIN_DATABASE_URL = os.environ.get("TEST_ADMIN_DATABASE_URL",
+                                    "postgresql://postgres:postgres@127.0.0.1:55322/postgres")
 os.environ.setdefault("SUPABASE_URL", "http://127.0.0.1:55321")
 os.environ.setdefault(
     "SUPABASE_ANON_KEY",
@@ -33,8 +37,31 @@ os.environ["CNPJ_LOOKUP"] = "simulated"      # sem chamar a Receita nos testes
 os.environ["VAPID_PRIVATE_KEY"] = ""         # push simulado nos testes
 os.environ["VAPID_PUBLIC_KEY"] = ""
 
+from contextlib import asynccontextmanager  # noqa: E402
+
+import asyncpg  # noqa: E402
+
 from app import db  # noqa: E402
 from app.main import app  # noqa: E402
+
+# O código da api importa `system_tx` e `billing_tx` direto do app.db e segue com os papéis restritos. Os testes
+# chamam `db.system_tx()` para preparar e conferir dados: isso passa a usar o postgres. O original fica em
+# APP_SYSTEM_TX, para os testes que conferem o próprio papel (test_db_roles).
+APP_SYSTEM_TX = db.system_tx
+_admin_pool: asyncpg.Pool | None = None
+
+
+@asynccontextmanager
+async def _admin_tx():
+    global _admin_pool
+    if _admin_pool is None:
+        _admin_pool = await asyncpg.create_pool(ADMIN_DATABASE_URL, min_size=1, max_size=4, init=db._init_conn,
+                                                statement_cache_size=0)
+    async with _admin_pool.acquire() as conn, conn.transaction():
+        yield conn
+
+
+db.system_tx = _admin_tx
 
 TENANT_A = "10000000-0000-0000-0000-000000000001"
 TENANT_B = "20000000-0000-0000-0000-000000000002"
@@ -56,6 +83,8 @@ async def client():
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
         yield c
     await db.close_pool()
+    if _admin_pool is not None:
+        await _admin_pool.close()
 
 
 @pytest_asyncio.fixture(loop_scope="session", scope="session")

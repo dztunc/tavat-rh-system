@@ -50,6 +50,8 @@ Se você pedir, ele explica como fazer na tela.
 ## Limites
 
 - Precisa do recurso **assistente de IA** no plano: o Essencial não inclui.
+- Há um limite de perguntas por pessoa por dia e por empresa por mês, que depende do plano. Ao chegar nele, o
+  assistente avisa; respostas que falharam não contam.
 - Com o plano vencido, responde "O período do plano terminou".
 
 :::api assistant POST /tenants/{tenant_id}/assistant

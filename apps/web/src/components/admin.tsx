@@ -53,7 +53,7 @@ export const ADMIN_PAGES: Record<string, string> = {
   "visao-geral": "Visão geral", projeto: "Central do projeto", empresas: "Empresas", cadastros: "Cadastros", planos: "Planos",
   demonstracoes: "Demonstrações e POCs", profissionais: "Profissionais", vagas: "Vagas", verificacao: "Verificação",
   "tipos-documento": "Tipos de documento", equipe: "Equipe Tavat",
-  atividade: "Atividade", pedidos: "Pedidos e documentação", faturas: "Faturas", termos: "Termos e privacidade",
+  atividade: "Atividade", pedidos: "Pedidos e documentação", ia: "Uso da IA", faturas: "Faturas", termos: "Termos e privacidade",
   seguranca: "Segurança",
 };
 const ROLE_NAME: Record<string, string> = { owner: "Owner", it: "TI / Plataforma", account_manager: "Gerente de conta",
@@ -92,6 +92,7 @@ export function AdminApp({ page, role, userName, spaces, spaceKey, onSpace, onLo
       { href: "/admin/equipe", label: "Equipe Tavat", icon: "team" },
       { href: "/admin/atividade", label: "Atividade", icon: "log" },
       { href: "/admin/pedidos", label: "Pedidos", icon: "book" },
+      { href: "/admin/ia", label: "Uso da IA", icon: "spark" },
       { href: "/admin/termos", label: "Termos", icon: "log" },
       { href: "/admin/seguranca", label: "Segurança", icon: "user" }] },
   ];
@@ -114,6 +115,7 @@ export function AdminApp({ page, role, userName, spaces, spaceKey, onSpace, onLo
       {slug === "equipe" && <AdminStaff />}
       {slug === "atividade" && <AdminActivityPage />}
       {slug === "pedidos" && <AdminRequests role={role} />}
+      {slug === "ia" && <AdminAiUsage />}
       {slug === "faturas" && <AdminInvoices />}
       {slug === "verificacao" && <AdminVerification />}
       {slug === "tipos-documento" && <AdminDocTypes canEdit={can("verification.types")} />}
@@ -1259,6 +1261,67 @@ function AdminRequests({ role }: { role: string }) {
           </table>
         </div>
       </Panel>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- uso da IA (fase 6 do plano da IA)
+type AiUsage = { tenant_id: string | null; tenant_name: string | null; use: string; questions: number; errors: number;
+  refusals: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number;
+  cache_hit_pct: number | null; avg_duration_ms: number | null; last_at: string; cost_usd: number };
+const AI_USE: Record<string, string> = { assistant: "Assistente da empresa", admin_assistant: "Backoffice", docs: "Documentação",
+  onboarding: "Cadastro do site" };
+
+/** Uso da IA por empresa e assistente: perguntas, falhas, cache e custo estimado. Só números, sem o texto das conversas. */
+function AdminAiUsage() {
+  const [days, setDays] = useState(30);
+  const r = useApi<AiUsage[]>(`/admin/ai-usage?days=${days}`);
+  const rows = r.data ?? [];
+  const sum = (k: keyof AiUsage) => rows.reduce((a, x) => a + (Number(x[k]) || 0), 0);
+  const prompt = sum("input_tokens") + sum("cache_read_tokens") + sum("cache_write_tokens");
+  const usd = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
+  const tok = (v: number) => v >= 1e6 ? `${(v / 1e6).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mi`
+    : v >= 1e3 ? `${(v / 1e3).toLocaleString("pt-BR", { maximumFractionDigits: 0 })} mil` : String(v);
+  return (
+    <>
+      <PageHead eyebrow="SISTEMA" title="Uso da IA"
+        desc="Perguntas, falhas, aproveitamento do cache e custo estimado, por empresa e assistente. Só números: o texto das conversas não aparece aqui." />
+      <div className="kpis" style={{ marginBottom: 16 }}>
+        <div className="kpi"><span className="kl">Perguntas</span><b className="kv">{sum("questions").toLocaleString("pt-BR")}</b></div>
+        <div className="kpi"><span className="kl">Custo estimado</span><b className="kv">{usd(sum("cost_usd"))}</b></div>
+        <div className="kpi"><span className="kl">Cache aproveitado</span><b className="kv">{prompt ? `${Math.round((100 * sum("cache_read_tokens")) / prompt)}%` : "—"}</b></div>
+        <div className="kpi"><span className="kl">Falhas</span><b className="kv">{sum("errors").toLocaleString("pt-BR")}</b></div>
+      </div>
+      <Panel title="Por empresa e assistente" flush action={
+        <div className="seg sm" role="group" aria-label="Período">
+          {[7, 30, 90].map((d) => (
+            <button key={d} className={days === d ? "on" : ""} aria-pressed={days === d} onClick={() => setDays(d)}>{d} dias</button>))}
+        </div>}>
+        <div className="scroll">
+          <table className="tbl">
+            <thead><tr><th>Empresa</th><th>Assistente</th><th>Perguntas</th><th>Falhas</th><th>Tokens (entrada / saída)</th>
+              <th>Cache</th><th>Tempo médio</th><th>Custo</th></tr></thead>
+            <tbody>
+              {rows.map((x) => (
+                <tr key={`${x.tenant_id}-${x.use}`}>
+                  <td>{x.tenant_name ?? <span className="muted">sem empresa</span>}</td>
+                  <td>{AI_USE[x.use] ?? x.use}</td>
+                  <td>{x.questions}</td>
+                  <td>{x.errors + x.refusals > 0 ? <span className="tag warn" title={`${x.refusals} recusas`}>{x.errors + x.refusals}</span> : "0"}</td>
+                  <td className="small">{tok(x.input_tokens + x.cache_read_tokens + x.cache_write_tokens)} / {tok(x.output_tokens)}</td>
+                  <td>{x.cache_hit_pct == null ? "—" : `${x.cache_hit_pct}%`}</td>
+                  <td>{x.avg_duration_ms == null ? "—" : `${(x.avg_duration_ms / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} s`}</td>
+                  <td>{usd(x.cost_usd)}</td>
+                </tr>))}
+              {r.data && !rows.length && <tr><td colSpan={8} className="muted">Nenhuma pergunta no período.</td></tr>}
+              {!r.data && <tr><td colSpan={8} className="muted">{r.error || "Carregando…"}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+      <p className="muted small" style={{ marginTop: 8 }}>
+        Custo pelo preço de referência configurado na API (AI_PRICE_*), em dólares. Confira a fatura da Anthropic para o valor real.
+      </p>
     </>
   );
 }

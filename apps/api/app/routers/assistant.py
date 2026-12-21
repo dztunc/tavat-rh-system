@@ -18,7 +18,8 @@ from .. import ai
 from ..ai.personas import ASSISTANT_ROLES, EMPRESA
 from ..ai.tools import THIRD_PARTY_NOTE, ToolContext
 from ..auth import current_claims
-from ..billing import require_plan
+from ..ai import limits
+from ..billing import entitlements, require_plan
 from ..config import get_settings
 from ..db import user_tx
 
@@ -44,8 +45,10 @@ async def assistant(tenant_id: UUID, body: AssistantIn, request: Request, claims
         roles &= ASSISTANT_ROLES
         if roles:
             await require_plan(conn, tenant_id, "assistente_ia")
+            ent = await entitlements(conn, tenant_id)
     if not roles:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "O assistente é para a equipe de gestão da empresa")
+    await limits.check(tenant_id, claims["sub"], EMPRESA.use, ent)
 
     ctx = ToolContext(claims, tenant_id=tenant_id, request=request, roles=roles)
     return await ai.chat.respond(

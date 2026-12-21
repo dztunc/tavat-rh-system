@@ -93,6 +93,10 @@ def claude(monkeypatch):
     # Os dois caminhos para o cliente: o executor usa o submódulo; o cadastro chama ai.client() direto.
     monkeypatch.setattr(claude_mod, "client", lambda: fake)
     monkeypatch.setattr(ai, "client", lambda: fake)
+    # Sem limite de perguntas: a suíte pergunta muitas vezes por dia (os testes de limite ligam o seu).
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "assistant_daily_limit", 0)
+    monkeypatch.setattr(get_settings(), "assistant_monthly_limit", 0)
 
     async def docs():
         return "# Doc de teste"

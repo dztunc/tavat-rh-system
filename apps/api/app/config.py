@@ -34,6 +34,16 @@ class Settings(BaseSettings):
     claude_model: str = "claude-opus-5-5"
     onboarding_effort: str = "low"
     assistant_effort: str = "medium"
+    # Limites do assistente da empresa (fase 6). O plano pode trocar pelas chaves ia_perguntas_dia e
+    # ia_perguntas_mes em billing.plans.features; 0 = sem limite. Respostas com erro não contam.
+    assistant_daily_limit: int = 60        # perguntas por pessoa por dia
+    assistant_monthly_limit: int = 3000    # perguntas por empresa por mês
+    # Preço de referência do modelo, em dólares por milhão de tokens, para o custo estimado no backoffice.
+    # Confira a tabela da Anthropic ao trocar de modelo: https://www.anthropic.com/pricing
+    ai_price_input_usd: float = 4.0
+    ai_price_output_usd: float = 20.0
+    ai_price_cache_read_usd: float = 0.20
+    ai_price_cache_write_usd: float = 5.0
 
     # Central de documentação: o agente lê a documentação inteira, publicada pelo web em texto puro.
     docs_source_url: str = "http://web:3000/docs/llms-full.txt"

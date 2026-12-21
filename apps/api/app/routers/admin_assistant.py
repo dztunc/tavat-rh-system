@@ -146,7 +146,19 @@ async def admin_assistant(body: ai.chat.ChatIn, request: Request, claims: dict =
 
 @router.get("/ai-usage")
 async def ai_usage(days: int = 30, claims: dict = Depends(current_claims)):
-    """Uso da IA por empresa e assistente: perguntas, falhas, tokens e taxa de cache. Só agregado."""
+    """Uso da IA por empresa e assistente: perguntas, falhas, tokens, taxa de cache e custo estimado (em dólares, pelo
+    preço de referência da configuração). Só agregado."""
     async with user_tx(claims) as conn:
         await _require(conn)
-        return _plain(await conn.fetch("select * from platform.admin_ai_usage($1)", days))
+        rows = _plain(await conn.fetch("select * from platform.admin_ai_usage($1)", days))
+    for r in rows:
+        r["cost_usd"] = cost_usd(r)
+    return rows
+
+
+def cost_usd(r: dict) -> float:
+    s = get_settings()
+    total = ((r["input_tokens"] or 0) * s.ai_price_input_usd + (r["output_tokens"] or 0) * s.ai_price_output_usd
+             + (r["cache_read_tokens"] or 0) * s.ai_price_cache_read_usd
+             + (r["cache_write_tokens"] or 0) * s.ai_price_cache_write_usd)
+    return round(total / 1_000_000, 4)

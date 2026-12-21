@@ -43,5 +43,5 @@ CREATE = criar (sem equivalente) · DEPRECATE = descontinuar depois da migraçã
 
 | Coluna | Quando |
 |---|---|
-| `provider_*` em `subscriptions`, `customers`, `invoices` | Depois da migração para referências externas e de nenhum consumidor usar mais |
-| Colunas em reais (`numeric`) | Depois da troca para centavos (DEC-FIN-A define o ritmo) |
+| `provider_*` em `subscriptions`, `customers`, `invoices` | Saíram na limpeza da Fase 2 (`20261221013834_limpeza_fase2_contract`) |
+| Colunas em reais (`numeric`) da cobrança | Saíram na limpeza da Fase 2. As do marketplace saem na Fase 5 |

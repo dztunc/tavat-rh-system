@@ -10,7 +10,7 @@ from app import db
 from app.config import get_settings
 from app.routers import billing
 
-from ..conftest import TENANT_B
+from ..conftest import TENANT_B, invoice_by_charge, sub_ref
 from .test_phase05 import contract, psid_b, sandbox_b
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -39,7 +39,8 @@ async def ev(event_id: str) -> dict:
 
 async def invoice_status(pid: str):
     async with db.system_tx() as conn:
-        return await conn.fetchval("select status from billing.invoices where provider_payment_id = $1", pid)
+        inv = await invoice_by_charge(conn, pid)
+        return inv["status"] if inv else None
 
 
 def orphan(n: str) -> dict:

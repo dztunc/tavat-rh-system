@@ -69,8 +69,10 @@ async def plans(claims: dict = Depends(current_claims)):
     async with user_tx(claims) as conn:
         await _require(conn)
         rows = await conn.fetch(
-            """select p.*, (select count(*)::int from billing.subscriptions s
-                            where s.plan_id = p.id and s.status <> 'cancelled') as tenants
+            """select p.*, p.price_per_employee_cents / 100.0 as price_per_employee,
+                      p.min_monthly_cents / 100.0 as min_monthly,
+                      (select count(*)::int from billing.subscriptions s
+                        where s.plan_id = p.id and s.status <> 'cancelled') as tenants
                from billing.plans p order by p.sort, p.name""")
         return _plain(rows)
 

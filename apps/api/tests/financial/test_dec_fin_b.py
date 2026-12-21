@@ -40,14 +40,14 @@ async def test_demonstracao_continua_ate_pagar(client, h, token):
         sub = await sub_b()
         # Nada do plano vigente mudou; a contratação está guardada à parte.
         assert (sub["status"], sub["plan_id"], sub["seats"]) == (snap["status"], snap["plan_id"], snap["seats"])
-        assert sub["pending_plan_id"] == "starter" and float(sub["pending_monthly_value"]) == 250.0
+        assert sub["pending_plan_id"] == "starter" and sub["pending_monthly_value_cents"] == 25000
         ov = (await client.get(f"/tenants/{TENANT_B}/billing", headers=h("rh_b"))).json()
         assert ov["entitlements"]["expired"] is False
         pay = {"id": f"pay_f05_{time.time_ns()}", "subscription": await psid_b(), "value": 250,
                "dueDate": "2026-12-25", "billingType": "PIX", "status": "RECEIVED", "paymentDate": "2026-12-24"}
         assert (await webhook(client, "f05_b1", "PAYMENT_RECEIVED", pay)) == "paid"
         sub = await sub_b()
-        assert (sub["status"], sub["plan_id"], sub["seats"], float(sub["monthly_value"])) == ("active", "starter", 50, 250.0)
+        assert (sub["status"], sub["plan_id"], sub["seats"], sub["monthly_value_cents"]) == ("active", "starter", 50, 25000)
         assert sub["pending_plan_id"] is None and sub["trial_ends_at"] is None and sub["ends_at"] is None
         async with db.system_tx() as conn:
             assert await conn.fetchval("select sales_stage from platform.tenants where id = $1::uuid", TENANT_B) == "customer"
@@ -78,7 +78,7 @@ async def test_upgrade_so_vale_com_a_fatura_do_valor_novo(client, h, token):
         cur = old | {"id": old["id"] + "_new", "value": 1350, "dueDate": "2027-02-25", "paymentDate": "2027-02-20"}
         assert (await webhook(client, "f05_b4", "PAYMENT_RECEIVED", cur)) == "paid"
         sub = await sub_b()
-        assert (sub["plan_id"], sub["seats"], float(sub["monthly_value"])) == ("business", 300, 1350.0)
+        assert (sub["plan_id"], sub["seats"], sub["monthly_value_cents"]) == ("business", 300, 135000)
         assert sub["pending_plan_id"] is None
 
 
@@ -106,7 +106,7 @@ async def test_quem_nunca_teve_plano_fica_sem_acesso_ate_pagar(client, h, token)
                 await conn.execute("delete from billing.invoices where tenant_id = $1::uuid", TENANT_B)
                 await conn.execute("delete from billing.provider_operations where tenant_id = $1::uuid", TENANT_B)
                 await conn.execute("delete from billing.subscriptions where tenant_id = $1::uuid", TENANT_B)
-                cols = list(snap)
+                cols = [c for c in snap if not c.startswith("_")]
                 await conn.execute(
                     f"insert into billing.subscriptions ({', '.join(cols)}) "
-                    f"values ({', '.join(f'${i + 1}' for i in range(len(cols)))})", *snap.values())
+                    f"values ({', '.join(f'${i + 1}' for i in range(len(cols)))})", *(snap[c] for c in cols))

@@ -70,8 +70,10 @@ async def public_plans():
     """Planos públicos (para a página de preços e o cadastro)."""
     async with system_tx() as conn:
         rows = await conn.fetch(
-            """select id, name, kind, description, price_per_employee, min_monthly, max_employees, duration_hours,
+            """select id, name, kind, description, price_per_employee_cents / 100.0 as price_per_employee,
+                      min_monthly_cents / 100.0 as min_monthly, max_employees, duration_hours,
                       contact_sales, features from billing.plans where active and public order by sort""")
+    # Centavos no banco (ADR-005); a página de preços recebe reais, com os mesmos nomes.
     return [{**dict(r), "price_per_employee": float(r["price_per_employee"]) if r["price_per_employee"] is not None else None,
              "min_monthly": float(r["min_monthly"])} for r in rows]
 

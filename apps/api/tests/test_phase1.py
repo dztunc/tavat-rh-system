@@ -13,7 +13,8 @@ import pytest
 from app import db
 from app.config import get_settings
 
-from .conftest import PASSWORD, TENANT_A, TENANT_B, TEAM_A1, USERS, auth, post_webhook
+from .conftest import (PASSWORD, TENANT_A, TENANT_B, TEAM_A1, USERS, auth, billing_restore, billing_snapshot,
+                       post_webhook, sub_ref)
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -189,7 +190,7 @@ async def test_termos_versionados(client, h):
 async def test_assinatura_e_webhook(client, h):
     s = get_settings()
     async with db.system_tx() as conn:
-        snap = dict(await conn.fetchrow("select * from billing.subscriptions where tenant_id = $1::uuid", TENANT_B))
+        snap = await billing_snapshot(conn, TENANT_B)
     assert (await client.get(f"/tenants/{TENANT_B}/billing", headers=h("rh_b"))).status_code == 403
     try:
         async with promoted(USERS["rh_b"], TENANT_B):
@@ -207,8 +208,7 @@ async def test_assinatura_e_webhook(client, h):
             ov = (await client.get(f"/tenants/{TENANT_B}/billing", headers=h("rh_b"))).json()
             sub, inv = ov["subscription"], ov["invoices"][0]
             async with db.system_tx() as conn:
-                sub["provider_subscription_id"] = await conn.fetchval(
-                    "select provider_subscription_id from billing.subscriptions where tenant_id = $1::uuid", TENANT_B)
+                sub["provider_subscription_id"] = await sub_ref(conn, TENANT_B)
             # DEC-FIN-B: a demonstração continua valendo; a contratação fica pendente até o pagamento.
             assert sub["status"] == snap["status"] == "trial" and inv["status"] == "pending"
             assert sub["pending_change"]["plan_id"] == "starter" and sub["pending_change"]["monthly_value"] == 250.0
@@ -265,18 +265,7 @@ async def test_assinatura_e_webhook(client, h):
     finally:
         s.asaas_webhook_token = ""
         async with db.system_tx() as conn:
-            await conn.execute("delete from billing.invoices where tenant_id = $1::uuid", TENANT_B)
-            await conn.execute("delete from billing.customers where tenant_id = $1::uuid", TENANT_B)
-            await conn.execute("delete from billing.provider_operations where tenant_id = $1::uuid", TENANT_B)
-            await conn.execute(
-                """update billing.subscriptions set plan_id = $2, status = $3, seats = $4, price_per_employee = $5,
-                     ends_at = $6, trial_ends_at = $7, provider = $8, provider_subscription_id = $9, billing_type = $10,
-                     monthly_value = $11, next_due_date = $12, past_due_since = $13, grace_until = $14,
-                     pending_plan_id = null, pending_seats = null, pending_price_per_employee = null,
-                     pending_monthly_value = null, pending_since = null where id = $1""",
-                snap["id"], snap["plan_id"], snap["status"], snap["seats"], snap["price_per_employee"], snap["ends_at"],
-                snap["trial_ends_at"], snap["provider"], snap["provider_subscription_id"], snap["billing_type"],
-                snap["monthly_value"], snap["next_due_date"], snap["past_due_since"], snap["grace_until"])
+            await billing_restore(conn, snap)
 
 
 async def test_avisos_de_cobranca(client):

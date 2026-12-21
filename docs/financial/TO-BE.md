@@ -94,8 +94,9 @@ Quem aplica é o worker, pela fila de `app/durable.py` (migração `202612201926
 
 ## Dinheiro em centavos (ADR-005, DEC-FIN-A)
 
-Feito (Fase 2, etapa 3, entrega 1): colunas `*_cents` (bigint) em `billing.plans`, `billing.subscriptions` e
-`billing.invoices` (migração `20261220211923_dinheiro_em_centavos`). Regras:
+Feito (Fase 2, etapa 3): a cobrança guarda dinheiro só em centavos (`*_cents`, bigint) em `billing.plans`,
+`billing.subscriptions` e `billing.invoices` (migrações `20261220211923_dinheiro_em_centavos` e, na limpeza,
+`20261221013834_limpeza_fase2_contract`). Regras:
 
 - Python faz conta só com `int` em centavos (`app/financial/money.py`). Reais → centavos uma vez, na entrada
   (formulário, webhook), com meio para cima; centavos → reais só na saída (JSON da tela, chamada ao gateway).
@@ -103,9 +104,9 @@ Feito (Fase 2, etapa 3, entrega 1): colunas `*_cents` (bigint) em `billing.plans
 - Percentuais em basis points (`apply_bps`).
 - O JSON do frontend não mudou: mesmos nomes, em reais.
 - Mudança pendente (DEC-FIN-B) compara centavos exatos (antes: float com tolerância de R$ 0,01).
-- Um gatilho mantém reais e centavos iguais em qualquer escrita, para quem ainda lê reais.
+- As funções do backoffice (`platform.admin_overview`, `admin_tenants`), a página de preços e o assistente leem
+  centavos e devolvem reais. As colunas em reais e os gatilhos de sincronia da entrega 1 saíram na limpeza.
 
-Entrega 2 (depois): funções do backoffice, onboarding e assistente passam a centavos; colunas em reais e gatilhos saem.
 O dinheiro do marketplace (`agreed_rate`, `company_owes`, `daily_rate`, `reserves.fee`) vai para centavos na Fase 5.
 Quem lê esses valores e precisa acompanhar: `r_custo` e `/me/earnings` em `apps/api/app/routers/reports.py`
 (totais conferidos em `tests/test_reports.py`).
@@ -119,10 +120,15 @@ Feito (Fase 2, etapa 4; migração `20261220220848_fatura_pagamento_tentativa`):
 | `billing.invoices` | Fatura: a obrigação da empresa | Mesmos estados e mesmo JSON da tela |
 | `billing.payment_attempts` | Tentativa: a cobrança aberta num gateway para a fatura | Única por `(provider, external_id)`; uma fatura pode ter várias |
 | `billing.payments` | Pagamento: o dinheiro que entrou (`payment`) ou voltou (`refund`) | Imutável (gatilho); um de cada tipo por tentativa; guarda o webhook de origem |
-| `billing.external_references` | Id de cliente, assinatura e cobrança em cada gateway e ambiente | Só o backend lê; o webhook acha a assinatura por aqui, com `provider_subscription_id` de reserva |
+| `billing.external_references` | Id de cliente, assinatura e cobrança em cada gateway e ambiente | Só o backend lê; única fonte do id de cliente e assinatura no gateway (o mais recente vale) |
 
 O webhook grava fatura, tentativa e pagamento na mesma transação. Estorno parcial ainda não é tratado (Fase 3, com
-estornos e disputas). As colunas `provider_*` continuam gravadas até a limpeza.
+estornos e disputas).
+
+Limpeza (contract): as colunas `provider_customer_id`, `provider_subscription_id` e `provider_payment_id` saíram. A
+fatura de uma cobrança é achada pela tentativa (`_invoice_by_charge`). Como já não há coluna única na fatura, uma
+trava por cobrança (`pg_advisory_xact_lock`) impede que dois eventos simultâneos da mesma cobrança criem duas faturas.
+A coluna `provider` (gateway de origem) continua em cliente, assinatura e fatura.
 
 ## Carência (ADR-011)
 

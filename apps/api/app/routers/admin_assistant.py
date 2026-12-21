@@ -55,7 +55,8 @@ def _tools(claims: dict, actions: list[dict]):
     @beta_async_tool
     async def list_plans() -> str:
         """Planos de assinatura: tipo, preço por pessoa, mínimo, limite de pessoas, duração e recursos."""
-        return await q("""select id, name, kind, price_per_employee, min_monthly, max_employees, duration_hours,
+        return await q("""select id, name, kind, price_per_employee_cents / 100.0 as price_per_employee,
+                                 min_monthly_cents / 100.0 as min_monthly, max_employees, duration_hours,
                                  contact_sales, public, active, features from billing.plans order by sort""")
 
     @beta_async_tool

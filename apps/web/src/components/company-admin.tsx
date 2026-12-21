@@ -209,12 +209,15 @@ type Plan = { id: string; name: string; description: string | null; price_per_em
 type Invoice = { id: string; description: string | null; amount: number; due_date: string; status: string;
   billing_type: string | null; invoice_url: string | null; bank_slip_url: string | null; paid_at: string | null;
   fiscal_invoice_url: string | null };
+// DEC-FIN-F: diferença proporcional do upgrade, cobrada à parte; paga, o plano novo vale na hora.
+type UpgradeCharge = { invoice_id: string; amount: number; due_date: string; status: string; invoice_url: string | null };
 type Billing = {
   entitlements: { plan_id: string; plan_name: string; kind: string; status: string; max_employees: number | null;
     employees: number; ends_at: string | null; expired: boolean; contact_sales: boolean } | null;
   subscription: { plan_id: string; status: string; seats: number | null; monthly_value: number | null; billing_type: string | null;
     next_due_date: string | null; past_due_since: string | null; provider: string | null;
-    pending_change: { plan_id: string; plan_name: string; seats: number | null; monthly_value: number | null; since: string } | null } | null;
+    pending_change: { plan_id: string; plan_name: string; seats: number | null; monthly_value: number | null; since: string;
+      charge: UpgradeCharge | null } | null } | null;
   customer: { billing_name: string | null; cpf_cnpj: string | null; email: string | null };
   invoices: Invoice[]; plans: Plan[]; grace_days_left: number | null; provider: "asaas" | "simulated";
 };
@@ -246,7 +249,12 @@ export function BillingPanel({ tenantId, dev }: { tenantId: string; dev?: boolea
         <div className="alert" role="status">
           {s?.status === "pending"
             ? `Contratação do plano ${pc.plan_name} aguardando o pagamento da primeira fatura. O acesso é liberado assim que o pagamento for confirmado.`
-            : `Mudança para o plano ${pc.plan_name}${pc.monthly_value != null ? ` (${brl(pc.monthly_value)}/mês)` : ""} aguardando pagamento. Até lá, continua valendo o plano atual.`}
+            : pc.charge && (pc.charge.status === "pending" || pc.charge.status === "overdue")
+              ? <>Mudança para o plano {pc.plan_name}{pc.monthly_value != null ? ` (${brl(pc.monthly_value)}/mês)` : ""}: pague a diferença
+                  de {brl(pc.charge.amount)} até {fmtDate(pc.charge.due_date, { day: "2-digit", month: "2-digit" })} para liberar agora.
+                  {" "}{pc.charge.invoice_url && <a href={pc.charge.invoice_url} target="_blank" rel="noreferrer">Pagar a diferença</a>}
+                  {" "}Se preferir, o plano novo começa a valer com a próxima mensalidade.</>
+              : `Mudança para o plano ${pc.plan_name}${pc.monthly_value != null ? ` (${brl(pc.monthly_value)}/mês)` : ""} aguardando pagamento. Até lá, continua valendo o plano atual.`}
         </div>
       )}
       <div className="card">
@@ -332,9 +340,12 @@ function SubscribeForm({ tenantId, plan, billing, onClose }: { tenantId: string;
     setBusy(true);
     setError("");
     try {
-      const r = await api<{ monthly_value: number; first_due_date: string }>(`/tenants/${tenantId}/billing/subscribe`, {
-        method: "POST", body: JSON.stringify({ plan_id: plan.id, ...f }) });
-      onClose(`Plano ${plan.name} contratado: ${brl(r.monthly_value)} por mês. A primeira fatura vence em ${fmtDate(r.first_due_date, { day: "2-digit", month: "2-digit" })}.`);
+      const r = await api<{ monthly_value: number; first_due_date: string; upgrade_charge: UpgradeCharge | null }>(
+        `/tenants/${tenantId}/billing/subscribe`, { method: "POST", body: JSON.stringify({ plan_id: plan.id, ...f }) });
+      const day = (d: string) => fmtDate(d, { day: "2-digit", month: "2-digit" });
+      onClose(r.upgrade_charge
+        ? `Mudança para o plano ${plan.name} registrada (${brl(r.monthly_value)} por mês). Pague a diferença de ${brl(r.upgrade_charge.amount)} até ${day(r.upgrade_charge.due_date)} para liberar agora.`
+        : `Plano ${plan.name} contratado: ${brl(r.monthly_value)} por mês. A primeira fatura vence em ${day(r.first_due_date)}.`);
     } catch (err) { setError(errMsg(err)); }
     finally { setBusy(false); }
   }

@@ -8,7 +8,7 @@ externalReference, então a conciliação (find_*) se comporta como no gateway d
 import secrets
 from datetime import date
 
-from ....ports import WebhookEvent
+from ....ports import Charge, WebhookEvent
 from ..asaas import mapper
 
 
@@ -20,6 +20,7 @@ class FakeGateway:
     def __init__(self):
         self.customers: dict[str, str] = {}          # externalReference -> id
         self.subscriptions: dict[str, str] = {}
+        self.charges: dict[str, Charge] = {}
         self.calls: list[tuple[str, dict]] = []      # o que foi pedido (útil nos testes)
 
     @staticmethod
@@ -56,6 +57,21 @@ class FakeGateway:
 
     async def cancel_subscription(self, subscription_id: str) -> None:
         self.calls.append(("cancel_subscription", {"subscription_id": subscription_id}))
+
+    # ------------------------------------------------------------ cobranças avulsas
+    async def find_charge(self, external_reference: str) -> Charge | None:
+        return self.charges.get(external_reference)
+
+    async def create_charge(self, *, customer_id: str, value_cents: int, billing_type: str, due: date,
+                            description: str, external_reference: str) -> Charge:
+        self.calls.append(("create_charge", {"external_reference": external_reference, "value_cents": value_cents,
+                                             "due": due.isoformat()}))
+        ch = Charge(self._id("pay"))
+        self.charges[external_reference] = ch
+        return ch
+
+    async def cancel_charge(self, charge_id: str) -> None:
+        self.calls.append(("cancel_charge", {"charge_id": charge_id}))
 
     # ------------------------------------------------------------ cobranças
     def invoice_status(self, event: str, payment: dict) -> str:

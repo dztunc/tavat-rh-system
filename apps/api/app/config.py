@@ -74,6 +74,10 @@ class Settings(BaseSettings):
     # Dias de carência em atraso. Usado só no momento em que a assinatura entra em atraso, para gravar grace_until;
     # depois disso, banco e API leem apenas essa data (ADR-011).
     billing_grace_days: int = 7
+    # Cobrança avulsa (DEC-FIN-F): abaixo deste valor não se cobra a diferença do upgrade (o Asaas não aceita cobranças
+    # muito pequenas); o plano novo espera a próxima mensalidade. Vencimento em N dias.
+    billing_min_charge_cents: int = 500
+    billing_charge_due_days: int = 2
 
     # Verificação em duas etapas obrigatória para a equipe Tavat no backoffice (desligue só no ambiente local).
     staff_require_2fa: bool = True

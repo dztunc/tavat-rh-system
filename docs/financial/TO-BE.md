@@ -23,7 +23,7 @@ Os diretórios nascem conforme o uso, não todos de uma vez. Testes em `apps/api
 | Arquivo | Papel |
 |---|---|
 | `financial/errors.py` | `GatewayRejected` (recusou, nada criado: 502), `GatewayUnavailable` (resultado desconhecido: 503, conciliar antes de repetir), `UnknownGateway`. Sem FastAPI: o `main.py` converte em HTTP |
-| `financial/ports.py` | Contratos por capacidade: cliente, assinatura, consulta de cobrança, nota fiscal, webhook. `PaymentGateway` junta todos |
+| `financial/ports.py` | Contratos por capacidade: cliente, assinatura, consulta de cobrança, cobrança avulsa (`ChargePort`), nota fiscal, webhook. `PaymentGateway` junta todos. Valores em centavos |
 | `adapters/gateways/asaas/` | `client.py` (HTTP, autenticação e classificação de erros; sem chave, nenhum pedido sai), `mapper.py` (único lugar com os status do Asaas), `adapter.py` |
 | `adapters/gateways/fake/` | FakeGateway: ids `sim_`, guarda em memória o que criou (a conciliação funciona como no Asaas), nunca em produção |
 | `adapters/gateways/registry.py` | Gateways conhecidos e regras de ambiente (`check_config`). Gateway novo = fábrica aqui + adaptador |
@@ -41,6 +41,25 @@ O `routers/billing.py` só fala com o roteador; rotas, tabelas e JSON não mudar
 | Operação no gateway | Uma execução num fornecedor (criar cliente, assinatura, cobrança, estorno) | `pending`, `succeeded`, `failed`, `unknown` |
 
 A mudança de plano fica pendente até o pagamento confirmar, conforme DEC-FIN-B.
+
+## Upgrade com cobrança avulsa (DEC-FIN-F)
+
+Feito (migração `20261220222816_cobranca_avulsa_upgrade`, `tests/financial/test_dec_fin_f.py`):
+
+1. Cliente `active` sobe de valor: a assinatura no gateway já passa ao valor novo (próximas mensalidades) e a mudança
+   fica pendente (DEC-FIN-B).
+2. A diferença proporcional aos dias até o próximo vencimento (`upgrade_difference_cents`, em centavos, meio para
+   cima) vira uma cobrança avulsa (`ChargePort.create_charge`, operação `create_payment` com `tavat-chg-<id>`),
+   gravada como fatura `kind = 'upgrade'` e ligada à assinatura (`pending_charge_invoice_id`).
+3. Paga a avulsa: o plano novo vale na hora. Vencida: a assinatura não entra em atraso; o plano novo espera a
+   mensalidade com o valor novo.
+4. Nova mudança antes de pagar: a avulsa anterior é cancelada no gateway. Mensalidade nova paga antes da avulsa: a
+   mudança vale e a avulsa é cancelada.
+5. Sem avulsa: downgrade, demonstração, vencimento hoje ou diferença abaixo de `BILLING_MIN_CHARGE_CENTS`
+   (padrão R$ 5,00). Vencimento da avulsa: `BILLING_CHARGE_DUE_DAYS` (padrão 2).
+
+Mensalidade paga avança `next_due_date` um mês (antes ele ficava parado na primeira fatura). A tela mostra a
+diferença e o link de pagamento no aviso de mudança pendente.
 
 ## Operação externa segura (ADR-007)
 

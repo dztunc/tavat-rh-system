@@ -32,7 +32,7 @@ from ..queue import enqueue
 from ..financial.adapters.gateways import registry
 from ..financial.adapters.gateways import router as gateways
 from ..financial.errors import GatewayError, GatewayUnavailable
-from ..financial.money import to_cents, to_reais
+from ..financial.money import prorate, to_cents, to_reais
 from ..financial.ports import PaymentGateway
 
 log = logging.getLogger("tavat.billing")
@@ -77,8 +77,10 @@ async def overview(tenant_id: UUID, claims: dict = Depends(current_claims)) -> d
                       -- relógio do banco, o mesmo que decide o bloqueio em billing.entitlements()
                       greatest(0, ceil(extract(epoch from (s.grace_until - now())) / 86400))::int as grace_left,
                       s.pending_plan_id, pp.name as pending_plan_name, s.pending_seats, s.pending_monthly_value_cents,
-                      s.pending_since
+                      s.pending_since, ci.id as charge_id, ci.amount_cents as charge_cents, ci.due_date as charge_due,
+                      ci.status as charge_status, ci.invoice_url as charge_url
                from billing.subscriptions s left join billing.plans pp on pp.id = s.pending_plan_id
+                 left join billing.invoices ci on ci.id = s.pending_charge_invoice_id
                where s.tenant_id = $1 and s.status <> 'cancelled'""", tenant_id)
         customer = await conn.fetchrow(
             "select billing_name, cpf_cnpj, email from billing.customers where tenant_id = $1", tenant_id)
@@ -94,10 +96,16 @@ async def overview(tenant_id: UUID, claims: dict = Depends(current_claims)) -> d
     grace_left = sub["grace_left"] if sub and sub["status"] == "past_due" else None
     # Centavos por dentro; o JSON do frontend continua em reais, com os mesmos nomes (ADR-005).
     hidden = {"grace_left", "pending_plan_id", "pending_plan_name", "pending_seats", "pending_monthly_value_cents",
-              "pending_since", "price_per_employee_cents", "monthly_value_cents"}
+              "pending_since", "price_per_employee_cents", "monthly_value_cents", "charge_id", "charge_cents",
+              "charge_due", "charge_status", "charge_url"}
+    # DEC-FIN-F: a cobrança avulsa da diferença, que libera o plano novo na hora.
+    charge = sub and sub["charge_id"] and {
+        "invoice_id": sub["charge_id"], "amount": to_reais(sub["charge_cents"]), "due_date": sub["charge_due"],
+        "status": sub["charge_status"], "invoice_url": sub["charge_url"]}
     pending = sub and sub["pending_plan_id"] and {
         "plan_id": sub["pending_plan_id"], "plan_name": sub["pending_plan_name"], "seats": sub["pending_seats"],
-        "monthly_value": to_reais(sub["pending_monthly_value_cents"]), "since": sub["pending_since"]}
+        "monthly_value": to_reais(sub["pending_monthly_value_cents"]), "since": sub["pending_since"],
+        "charge": charge or None}
     return {
         "entitlements": ent,
         "subscription": sub and {**{k: v for k, v in dict(sub).items() if k not in hidden},
@@ -183,7 +191,7 @@ async def _gateway_op(gw: PaymentGateway, tenant_id: UUID, operation: str, exter
     except Exception as exc:                        # noqa: BLE001 - erro nosso: a chamada pode ter saído, concilia
         await _op_finish(op_id, "unknown", error=f"{type(exc).__name__}: {exc}")
         raise
-    await _op_finish(op_id, "succeeded", external_id=out if isinstance(out, str) else None)
+    await _op_finish(op_id, "succeeded", external_id=out if isinstance(out, str) else getattr(out, "id", None))
     return out
 
 
@@ -299,6 +307,98 @@ async def _attempt(conn, gw: PaymentGateway, invoice_id: UUID, tenant_id: UUID, 
     return aid
 
 
+# ---------------------------------------------------------------- cobrança avulsa do upgrade (DEC-FIN-F)
+def _prev_month(d: date) -> date:
+    """Mesmo dia no mês anterior (dia 31 vira o último dia do mês, se preciso)."""
+    y, m = (d.year, d.month - 1) if d.month > 1 else (d.year - 1, 12)
+    for day in (d.day, 30, 29, 28):
+        try:
+            return date(y, m, day)
+        except ValueError:
+            continue
+    raise ValueError(d)
+
+
+def upgrade_difference_cents(old_cents: int, new_cents: int, next_due: date, today: date) -> int:
+    """Diferença proporcional aos dias que faltam até o próximo vencimento, dentro do ciclo mensal atual."""
+    cycle = (next_due - _prev_month(next_due)).days
+    return prorate(new_cents - old_cents, (next_due - today).days, cycle)
+
+
+async def _cancel_charge(invoice_id: UUID, actor: str | None = None) -> None:
+    """Cancela uma cobrança avulsa ainda aberta (no gateway de origem e aqui). Falha no gateway só fica registrada."""
+    async with system_tx() as conn:
+        inv = await conn.fetchrow("select tenant_id, provider, provider_payment_id, status from billing.invoices "
+                                  "where id = $1", invoice_id)
+    if inv is None or inv["status"] not in ("pending", "overdue"):
+        return
+    origin = gateways.for_record(inv["provider"])
+    pid = inv["provider_payment_id"]
+    try:
+        await _gateway_op(origin, inv["tenant_id"], "cancel_payment", pid, actor=actor, call=lambda: origin.cancel_charge(pid))
+    except (GatewayError, HTTPException) as exc:
+        log.warning("cobrança avulsa %s não foi cancelada no gateway: %s", pid, getattr(exc, "detail", exc))
+        return
+    async with system_tx() as conn:
+        await conn.execute("update billing.invoices set status = 'cancelled', updated_at = now() "
+                           "where id = $1 and status in ('pending', 'overdue')", invoice_id)
+        await conn.execute("update billing.payment_attempts set status = 'cancelled', updated_at = now() "
+                           "where invoice_id = $1 and status in ('pending', 'overdue')", invoice_id)
+        await conn.execute("update billing.subscriptions set pending_charge_invoice_id = null "
+                           "where pending_charge_invoice_id = $1", invoice_id)
+
+
+async def _upgrade_charge(gw: PaymentGateway, tenant_id: UUID, customer_id: str, billing_type: str, plan_name: str,
+                          actor: str | None = None) -> dict | None:
+    """Cliente que já paga e sobe de valor: cobra a diferença proporcional agora (DEC-FIN-F). Paga, o plano novo vale
+    na hora; a próxima mensalidade já vem com o valor novo. Downgrade, demonstração ou valor pequeno: espera."""
+    s = get_settings()
+    today = date.today()
+    async with system_tx() as conn:
+        sub = await conn.fetchrow(
+            """select id, status, monthly_value_cents, pending_monthly_value_cents, pending_plan_id, next_due_date,
+                      pending_charge_invoice_id
+               from billing.subscriptions where tenant_id = $1 and status <> 'cancelled'""", tenant_id)
+    if sub is None:
+        return None
+    if sub["pending_charge_invoice_id"]:                # mudança nova substitui a anterior: a cobrança velha sai
+        await _cancel_charge(sub["pending_charge_invoice_id"], actor)
+    if (sub["status"] != "active" or sub["pending_plan_id"] is None or sub["next_due_date"] is None
+            or sub["monthly_value_cents"] is None or sub["next_due_date"] <= today
+            or (sub["pending_monthly_value_cents"] or 0) <= sub["monthly_value_cents"]):
+        return None
+    amount = upgrade_difference_cents(sub["monthly_value_cents"], sub["pending_monthly_value_cents"],
+                                      sub["next_due_date"], today)
+    if amount < s.billing_min_charge_cents:
+        return None
+    due = today + timedelta(days=s.billing_charge_due_days)
+    desc = f"Tavat: diferença do upgrade para o plano {plan_name} até {sub['next_due_date'].strftime('%d/%m/%Y')}"
+    op_id = uuid4()
+    ref = f"tavat-chg-{op_id}"
+
+    async def create():
+        return await gw.find_charge(ref) or await gw.create_charge(
+            customer_id=customer_id, value_cents=amount, billing_type=billing_type, due=due, description=desc,
+            external_reference=ref)
+    charge = await _gateway_op(gw, tenant_id, "create_payment", ref, create, op_id=op_id, subscription_id=sub["id"],
+                               actor=actor, request={"value_cents": amount, "due": due.isoformat(), "kind": "upgrade"})
+    async with system_tx() as conn:
+        inv_id = await conn.fetchval(
+            """insert into billing.invoices (tenant_id, subscription_id, provider, provider_payment_id, description,
+                 amount_cents, due_date, status, billing_type, invoice_url, bank_slip_url, kind)
+               values ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10, 'upgrade')
+               on conflict (provider_payment_id) do update set kind = 'upgrade', updated_at = now()
+               returning id""",
+            tenant_id, sub["id"], gw.name, charge.id, desc, amount, due, billing_type, charge.invoice_url,
+            charge.bank_slip_url)
+        await _attempt(conn, gw, inv_id, tenant_id, charge.id, "pending", amount, billing_type, charge.invoice_url,
+                       charge.bank_slip_url)
+        await conn.execute("update billing.subscriptions set pending_charge_invoice_id = $2 where id = $1",
+                           sub["id"], inv_id)
+    return {"invoice_id": str(inv_id), "amount": to_reais(amount), "due_date": due.isoformat(),
+            "invoice_url": charge.invoice_url}
+
+
 async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, negotiated_cents: int | None = None,
                         actor: str | None = None) -> dict:
     """Liga a assinatura paga ao gateway configurado: cria ou atualiza o cliente e a assinatura recorrente mensal.
@@ -392,7 +492,8 @@ async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, ne
             log.warning("configuração fiscal da assinatura %s falhou: %s", sid, getattr(exc, "detail", exc))
     for w in waiting:                                  # webhooks que chegaram antes da gravação local
         await run_event(w["id"])
-    return {"monthly_value": to_reais(value), "first_due_date": first_due.isoformat(), "provider": gw.name}
+    charge = await _upgrade_charge(gw, tenant_id, customer_id, info.billing_type, plan["name"], actor)
+    return {"monthly_value": to_reais(value), "upgrade_charge": charge, "first_due_date": first_due.isoformat(), "provider": gw.name}
 
 
 @router.post("/tenants/{tenant_id}/billing/subscribe")
@@ -473,6 +574,23 @@ async def _resolve(conn, payment: dict, provider: str):
                where operation = 'create_subscription' and external_id = $1 order by created_at desc limit 1""", psid)
         if op:
             return (op["tenant_id"], op["subscription_id"]) if op["subscription_id"] else WAITING
+    else:
+        # Cobrança avulsa (DEC-FIN-F): já gravada aqui como tentativa; senão, recém-criada e ainda sem a gravação local.
+        att = await conn.fetchrow(
+            """select i.tenant_id, i.subscription_id from billing.payment_attempts a
+               join billing.invoices i on i.id = a.invoice_id where a.external_id = $1
+               order by (a.provider = $2) desc limit 1""",
+            payment["id"], provider)
+        if att:
+            return att["tenant_id"], att["subscription_id"]
+        if (payment.get("externalReference") or "").startswith("tavat-chg-"):
+            try:
+                op = await conn.fetchval("select 1 from billing.provider_operations where id = $1",
+                                         UUID(payment["externalReference"].removeprefix("tavat-chg-")))
+            except ValueError:
+                op = None
+            if op:
+                return WAITING
     ref = payment.get("externalReference") or ""
     tenant_id = None
     if ref.startswith("tavat-sub-"):
@@ -551,7 +669,7 @@ async def process_event(event_id: str) -> str:
                  paid_at = case when excluded.status = 'paid' then coalesce(billing.invoices.paid_at, excluded.paid_at)
                                 else billing.invoices.paid_at end,
                  updated_at = now()
-               returning id, amount_cents, paid_at""",
+               returning id, amount_cents, paid_at, kind, due_date""",
             tenant_id, sub_id, ev["provider"], payment["id"], payment.get("description"),
             amount, to_cents(payment.get("netValue")), date.fromisoformat(payment["dueDate"]), new,
             payment.get("billingType"), payment.get("invoiceUrl"), payment.get("bankSlipUrl"),
@@ -572,24 +690,37 @@ async def process_event(event_id: str) -> str:
                      source_event_id)
                    values ($1, $2, $3, 'refund', $4, now(), $5) on conflict do nothing""",
                 inv["id"], attempt_id, tenant_id, inv["amount_cents"], event_id)
+        stale = None
         if sub_id and new != cur:
-            await _subscription_effect(conn, sub_id, new, amount)
+            stale = await _subscription_effect(conn, sub_id, new, amount, inv["id"], inv["kind"])
+        if sub_id and new == "paid" and inv["kind"] == "subscription":
+            # Mensalidade paga: o próximo vencimento é um mês depois do dela (base do pro rata da DEC-FIN-F).
+            await conn.execute(
+                """update billing.subscriptions set next_due_date =
+                     greatest(coalesce(next_due_date, $2::date), ($2::date + interval '1 month')::date) where id = $1""",
+                sub_id, inv["due_date"])
         await conn.execute(
             """update billing.webhook_events set processed_at = now(), locked_until = null, error = $2
                where id = $1""", event_id, note)
+    if stale:                                           # a mudança veio por outra fatura: a avulsa não é mais devida
+        await _cancel_charge(stale)
     return new
 
 
-async def _subscription_effect(conn, sub_id: UUID, invoice_status: str, amount_cents: int) -> None:
+async def _subscription_effect(conn, sub_id: UUID, invoice_status: str, amount_cents: int, invoice_id: UUID,
+                              kind: str = "subscription") -> UUID | None:
+    """Efeito de uma fatura na assinatura. Devolve a cobrança avulsa que deixou de ser devida, para cancelar."""
     if invoice_status == "paid":
-        # Pago e sem outra fatura vencida: fica em dia. Se há mudança pendente e a fatura cobre o valor novo
-        # (ou a empresa ainda não tinha plano), a mudança é aplicada agora (DEC-FIN-B).
+        # Pago e sem outra fatura vencida: fica em dia. A mudança pendente é aplicada agora se a fatura cobre o valor
+        # novo, se é a cobrança avulsa da diferença (DEC-FIN-F) ou se a empresa ainda não tinha plano (DEC-FIN-B).
         if await conn.fetchval("select 1 from billing.invoices where subscription_id = $1 and status = 'overdue'", sub_id):
-            return
+            return None
         applied = await conn.fetchrow(
             """with s as (
                  select id, pending_plan_id is not null
-                          and (status = 'pending' or $2::bigint >= pending_monthly_value_cents) as apply
+                          and (status = 'pending' or $2::bigint >= pending_monthly_value_cents
+                               or pending_charge_invoice_id = $3) as apply,
+                        pending_charge_invoice_id as charge
                  from billing.subscriptions where id = $1)
                update billing.subscriptions t set
                  plan_id = case when s.apply then t.pending_plan_id else t.plan_id end,
@@ -605,18 +736,24 @@ async def _subscription_effect(conn, sub_id: UUID, invoice_status: str, amount_c
                  pending_seats = case when s.apply then null else t.pending_seats end,
                  pending_price_per_employee_cents = case when s.apply then null else t.pending_price_per_employee_cents end,
                  pending_monthly_value_cents = case when s.apply then null else t.pending_monthly_value_cents end,
-                 pending_since = case when s.apply then null else t.pending_since end
+                 pending_since = case when s.apply then null else t.pending_since end,
+                 pending_charge_invoice_id = case when s.apply then null else t.pending_charge_invoice_id end
                from s where t.id = s.id and t.status in ('pending', 'trial', 'active', 'past_due')
-               returning s.apply, t.tenant_id""", sub_id, amount_cents)
+               returning s.apply, s.charge, t.tenant_id""", sub_id, amount_cents, invoice_id)
         if applied and applied["apply"]:
             await conn.execute("update platform.tenants set sales_stage = 'customer', stage_changed_at = now() "
                                "where id = $1 and sales_stage <> 'customer'", applied["tenant_id"])
+            if applied["charge"] and applied["charge"] != invoice_id:
+                return applied["charge"]
+    elif invoice_status == "overdue" and kind == "upgrade":
+        pass        # diferença de upgrade vencida não atrasa a assinatura: só o plano novo continua esperando
     elif invoice_status == "overdue":
         # Só atrasa quem já paga. Fatura de contratação vencida não tira a demonstração vigente (DEC-FIN-B).
         await conn.execute(
             """update billing.subscriptions set status = 'past_due', past_due_since = coalesce(past_due_since, now()),
                  grace_until = coalesce(grace_until, now() + make_interval(days => $2))
                where id = $1 and status in ('active', 'past_due')""", sub_id, get_settings().billing_grace_days)
+    return None
 
 
 async def _run_claimed(row: dict) -> str:

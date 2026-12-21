@@ -181,7 +181,7 @@ Estes cuidados vêm da análise jurídica e entram no prompt e nos testes:
 | **0. Correção imediata** ✅ | Tirar dos quatro prompts as frases que contradizem o posicionamento (lacuna vira vaga, cobrir lacunas, abrir vaga como sugestão) | Nada. Pode sair antes da branch nova |
 | **1. Núcleo** ✅ | Pacote `ai/`, um runner para os três chats, `platform.ai_usage` e cache nos quatro usos | Fase 0 |
 | **2. Conhecimento** ✅ | `fatos-da-plataforma.md`, regras lidas do banco, montagem do prompt em camadas e teste de vocabulário | Fase 1 |
-| **3. Conversas e streaming** | Tabelas de conversa, SSE e chat do front com resposta ao vivo | Fase 1 |
+| **3. Conversas e streaming** ✅ | Tabelas de conversa (90 dias, RLS, limpeza no worker), SSE e chat do front com resposta ao vivo nos três chats | Fase 1 |
 | **4. Assistente geral para empresa** | Um chat só para RH e gerente, juntando escalas e documentação, com ferramentas de marketplace, ponto, financeiro e conta | Fases 2 e 3 |
 | **5. Novos públicos** | Perfis de colaborador e de profissional | Fase 4 e revisão jurídica do item 3.4 |
 | **6. Avaliação e custos** | Conjunto de avaliação, limites por plano e painel no backoffice | Pode correr em paralelo a partir da fase 1 |
@@ -192,6 +192,6 @@ Estes cuidados vêm da análise jurídica e entram no prompt e nos testes:
 |---|---|
 | Juntar escalas e documentação num chat só para empresa | Sim. A pessoa não deveria escolher qual IA abrir |
 | Liberar o assistente para o profissional | Sim, mas só depois da revisão jurídica do item 3.4. É o público com mais risco |
-| Guardar as conversas | Sim, por 90 dias, avisando na política de dados |
+| Guardar as conversas | **Decidido em 20/12/2026:** 90 dias, cada pessoa vê só as suas, página de dados atualizada |
 | Cobrar a IA por plano | Medir o custo real na fase 6 antes de decidir |
 | Usar um modelo menor no cadastro | Testar com a avaliação; a decisão é sua, não do plano |

@@ -75,7 +75,56 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}, ret
   return data as T;
 }
 
-export const onlyDigits = (v: string) => v.replace(/\D/g, "");
+/** Resposta final de um chat com IA (o evento "done" do streaming). */
+export type ChatDone<A = unknown> = { reply: string; actions: A[]; conversation_id: string | null; refused: boolean };
+
+/** Pergunta a um chat com IA em streaming (SSE): o texto chega aos pedaços em onText, cada ferramenta consultada em
+ * onTool, e a promessa devolve a resposta final, que substitui o texto transmitido. */
+export async function askStream<A = unknown>(
+  path: string,
+  body: Record<string, unknown>,
+  on: { onText?: (chunk: string) => void; onTool?: (label: string) => void },
+  retry = true,
+): Promise<ChatDone<A>> {
+  const s = getSession();
+  const headers = new Headers({ "content-type": "application/json", accept: "text/event-stream" });
+  if (s) headers.set("Authorization", `Bearer ${s.access_token}`);
+  let r: Response;
+  try {
+    r = await fetch(`/api${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+  } catch {
+    throw new ApiError(0, "Sem conexão com o servidor.");
+  }
+  if (r.status === 401 && retry && s && (await refresh())) return askStream<A>(path, body, on, false);
+  if (!r.ok || !r.body) {
+    const data = r.headers.get("content-type")?.includes("json") ? await r.json() : null;
+    if (r.status === 401) setSession(null);
+    throw new ApiError(r.status, message(data, r.status), data);
+  }
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let i: number;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const block = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      const event = /^event: (.*)$/m.exec(block)?.[1];
+      const raw = /^data: (.*)$/m.exec(block)?.[1];
+      if (!event || raw === undefined) continue;
+      const data = JSON.parse(raw);
+      if (event === "text") on.onText?.(data.text);
+      else if (event === "tool") on.onTool?.(data.label);
+      else if (event === "done") return data as ChatDone<A>;
+      else if (event === "error") throw new ApiError(data.status, message(data, data.status), data);
+    }
+  }
+  throw new ApiError(502, "A resposta foi interrompida. Tente de novo.");
+}
+
+export const onlyDigits =(v: string) => v.replace(/\D/g, "");
 
 export function maskCpf(v: string) {
   const d = onlyDigits(v).slice(0, 11);

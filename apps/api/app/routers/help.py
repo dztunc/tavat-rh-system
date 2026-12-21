@@ -27,7 +27,6 @@ from ..config import get_settings
 from ..db import system_tx, user_tx
 from ..ratelimit import limit
 from .admin import _plain, _require
-from .assistant import ChatMsg
 
 router = APIRouter(prefix="/help", tags=["docs"])
 admin_router = APIRouter(prefix="/admin", tags=["admin"])
@@ -90,7 +89,7 @@ def _resolve(node, spec: dict, depth: int = 0):
 def _tools(request: Request, actions: list[dict]):
     spec = request.app.openapi()
 
-    @beta_async_tool
+    @beta_async_tool(eager_input_streaming=True)
     async def listar_endpoints(tag: str = "") -> str:
         """Lista os endpoints da API da Tavat (método, caminho, seção e resumo), lidos do OpenAPI real.
 
@@ -108,7 +107,7 @@ def _tools(request: Request, actions: list[dict]):
                            + (f": {desc}" if desc else ""))
         return "\n".join(out) or "Nenhum endpoint nessa seção."
 
-    @beta_async_tool
+    @beta_async_tool(eager_input_streaming=True)
     async def ver_endpoint(method: str, path: str) -> str:
         """Detalhes de um endpoint: parâmetros, corpo e respostas, com os esquemas resolvidos.
 
@@ -122,7 +121,7 @@ def _tools(request: Request, actions: list[dict]):
             return "Endpoint não encontrado. Use listar_endpoints para ver os caminhos."
         return json.dumps(_resolve(op, spec), ensure_ascii=False)[:12000]
 
-    @beta_async_tool
+    @beta_async_tool(eager_input_streaming=True)
     async def sugerir_pedido(titulo: str, descricao: str) -> str:
         """Mostra o botão "Registrar como sugestão" para algo que a Tavat ainda não faz. A pessoa confirma.
 
@@ -177,9 +176,12 @@ async def help_status() -> dict:
     return {"ai": ai.enabled(), "daily_limit": get_settings().docs_ai_daily_limit}
 
 
-class HelpIn(BaseModel):
-    messages: list[ChatMsg] = Field(min_length=1, max_length=20)
+class HelpIn(ai.chat.ChatIn):
     page: str | None = Field(None, max_length=200, description="Caminho da página aberta, ex.: /docs/escalas/gerar")
+
+
+TOOL_LABELS = {"listar_endpoints": "Consultando a API…", "ver_endpoint": "Lendo o endpoint…",
+               "sugerir_pedido": "Preparando o pedido…"}
 
 
 @router.post("/assistant")
@@ -191,29 +193,26 @@ async def help_assistant(body: HelpIn, request: Request, claims: dict = Depends(
     if await _count_today(claims["sub"]) > s.docs_ai_daily_limit:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
                             f"Você chegou ao limite de {s.docs_ai_daily_limit} perguntas por hoje. A busca continua aberta.")
-    messages = ai.to_messages(body.messages)
     docs = await docs_text()
     who = await _who(claims)
     actions: list[dict] = []
-    result = await ai.run_tools(
-        use="docs",
-        system=await ai.knowledge.system(
-            SYSTEM,
-            f"<documentacao>\n{docs or '(documentação indisponível agora)'}\n</documentacao>",
-            dynamic=f"Hoje é {date.today().isoformat()}. Quem pergunta: {who}."
-                    + (f" Página aberta: {body.page}." if body.page else ""),
-        ),
-        tools=_tools(request, actions),
-        messages=messages,
-        max_tokens=4000,
-        max_iterations=6,
-        effort=s.docs_effort,
-        user_id=claims["sub"],
-        error_message="A IA não respondeu. Tente de novo.",
+    return await ai.chat.respond(
+        request, body, claims=claims, use="docs", tenant_id=None, actions=actions,
+        refusal_reply="Não consigo ajudar com esse pedido.", tool_labels=TOOL_LABELS,
+        run={
+            "system": await ai.knowledge.system(
+                SYSTEM,
+                f"<documentacao>\n{docs or '(documentação indisponível agora)'}\n</documentacao>",
+                dynamic=f"Hoje é {date.today().isoformat()}. Quem pergunta: {who}."
+                        + (f" Página aberta: {body.page}." if body.page else ""),
+            ),
+            "tools": _tools(request, actions),
+            "max_tokens": 4000,
+            "max_iterations": 6,
+            "effort": s.docs_effort,
+            "error_message": "A IA não respondeu. Tente de novo.",
+        },
     )
-    if result.refused:
-        return {"reply": "Não consigo ajudar com esse pedido.", "actions": []}
-    return {"reply": result.reply, "actions": actions}
 
 
 class RequestIn(BaseModel):

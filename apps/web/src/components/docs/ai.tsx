@@ -3,7 +3,7 @@
 // IA da documentação: estado de login, chamada ao agente, texto da resposta e o chat da lateral.
 import Link from "next/link";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, ApiError, getSession } from "@/lib/api";
+import { api, ApiError, askStream, getSession } from "@/lib/api";
 import { highlight } from "./code";
 import { DIcon } from "./icons";
 
@@ -34,13 +34,21 @@ export function useAiState() {
   return st;
 }
 
-export async function askDocs(messages: Msg[], page?: string): Promise<Msg> {
-  const r = await api<{ reply: string; actions: { type: string; title: string; description: string }[] }>("/help/assistant", {
-    method: "POST",
-    body: JSON.stringify({ messages: messages.slice(-12).map((m) => ({ role: m.role, text: m.text })), page }),
-  });
+/** Pergunta à IA da documentação em streaming. O histórico fica no servidor (90 dias): basta o id da conversa.
+ * onText recebe o texto acumulado até agora; a mensagem devolvida traz a resposta final. */
+export async function askDocs(question: string, conversationId: string | null, page?: string,
+  onText?: (soFar: string) => void): Promise<{ msg: Msg; conversationId: string | null }> {
+  let streamed = "";
+  const r = await askStream<{ type: string; title: string; description: string }>("/help/assistant",
+    { message: question, conversation_id: conversationId, page }, {
+      onText: (c) => { streamed += c; onText?.(streamed); },
+      onTool: () => { streamed = ""; onText?.(""); },
+    });
   const req = r.actions.find((a) => a.type === "request");
-  return { role: "assistant", text: r.reply, request: req ? { title: req.title, description: req.description } : undefined };
+  return {
+    msg: { role: "assistant", text: r.reply, request: req ? { title: req.title, description: req.description } : undefined },
+    conversationId: r.conversation_id ?? conversationId,
+  };
 }
 
 export async function registerRequest(m: Msg, question: string, page?: string) {
@@ -128,11 +136,14 @@ export function DocsChat({ page, compact }: { page: string; compact?: boolean })
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const end = useRef<HTMLDivElement>(null);
-  const ref = useRef<{ msgs: Msg[]; busy: boolean }>({ msgs: [], busy: false });
+  const ref = useRef<{ msgs: Msg[]; busy: boolean; conv: string | null }>({ msgs: [], busy: false, conv: null });
   ref.current.msgs = msgs;
 
   useEffect(() => {
-    try { setMsgs(JSON.parse(sessionStorage.getItem(STORE) ?? "[]")); } catch { /* vazio */ }
+    try {
+      setMsgs(JSON.parse(sessionStorage.getItem(STORE) ?? "[]"));
+      ref.current.conv = sessionStorage.getItem(`${STORE}.id`);
+    } catch { /* vazio */ }
     const onAsk = (e: Event) => send((e as CustomEvent<string>).detail);
     window.addEventListener("docs:ask", onAsk);
     return () => window.removeEventListener("docs:ask", onAsk);
@@ -148,12 +159,18 @@ export function DocsChat({ page, compact }: { page: string; compact?: boolean })
     if (!t || ref.current.busy) return;
     setErr(""); setQ(""); setBusy(true);
     ref.current.busy = true;
-    const next: Msg[] = [...ref.current.msgs, { role: "user", text: t }];
-    setMsgs(next);
+    const before = ref.current.msgs;
+    setMsgs([...before, { role: "user", text: t }]);
+    const show = (m: Msg) => setMsgs([...before, { role: "user", text: t }, m]);
     try {
-      const reply = await askDocs(next, page);
-      setMsgs((cur) => [...cur, reply]);
+      const r = await askDocs(t, ref.current.conv, page, (soFar) => show({ role: "assistant", text: soFar }));
+      show(r.msg);
+      if (r.conversationId) {
+        ref.current.conv = r.conversationId;
+        sessionStorage.setItem(`${STORE}.id`, r.conversationId);
+      }
     } catch (e) {
+      setMsgs([...before, { role: "user", text: t }]);
       setErr(e instanceof ApiError ? e.message : "A IA não respondeu. Tente de novo.");
     } finally {
       setBusy(false);
@@ -165,7 +182,9 @@ export function DocsChat({ page, compact }: { page: string; compact?: boolean })
     <div className="dx-chat-h">
       <span className="dx-chat-ic"><DIcon name="spark" size={15} /></span>
       <div><b>Pergunte à IA</b><small>Responde com base na documentação</small></div>
-      {msgs.length > 0 && <button type="button" className="dx-link-btn" onClick={() => setMsgs([])}>Limpar</button>}
+      {msgs.length > 0 && <button type="button" className="dx-link-btn" onClick={() => {
+        setMsgs([]); ref.current.conv = null; sessionStorage.removeItem(`${STORE}.id`);
+      }}>Nova conversa</button>}
     </div>
   );
 
@@ -202,7 +221,7 @@ export function DocsChat({ page, compact }: { page: string; compact?: boolean })
             ))}
           </div>
         )}
-        {msgs.map((m, i) => m.role === "user"
+        {msgs.map((m, i) => !m.text ? null : m.role === "user"
           ? <div key={i} className="dx-msg me">{m.text}</div>
           : (
             <div key={i} className="dx-msg ai">
@@ -216,7 +235,7 @@ export function DocsChat({ page, compact }: { page: string; compact?: boolean })
               )}
             </div>
           ))}
-        {busy && <div className="dx-msg ai"><span className="dx-typing" aria-label="A IA está respondendo"><i /><i /><i /></span></div>}
+        {busy && msgs[msgs.length - 1]?.role !== "assistant" && <div className="dx-msg ai"><span className="dx-typing" aria-label="A IA está respondendo"><i /><i /><i /></span></div>}
         {err && <div className="dx-ai-err" role="alert">{err}</div>}
         <div ref={end} />
       </div>

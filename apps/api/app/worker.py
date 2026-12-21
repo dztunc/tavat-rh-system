@@ -438,9 +438,11 @@ async def opportunity_wave2(ctx: dict, opportunity_id: str) -> int:
 
 
 async def daily_cleanup(ctx: dict) -> dict:
+    from .ai.conversations import purge
     conn = await _db()
     try:
         return {"inbox_pruned": await conn.fetchval("select notification.prune()"),
+                "ai_conversations_purged": await purge(conn),   # 90 dias sem atividade
                 "sent_once_pruned": int((await conn.execute(
                     "delete from notification.sent_once where created_at < now() - interval '30 days'")).split()[-1])}
     finally:

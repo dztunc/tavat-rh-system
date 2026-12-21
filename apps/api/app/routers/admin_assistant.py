@@ -12,14 +12,13 @@ from datetime import date
 from uuid import UUID
 
 from anthropic.lib.tools import beta_async_tool
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from .. import ai
 from ..auth import current_claims
 from ..config import get_settings
 from ..db import user_tx
 from .admin import _plain, _require
-from .assistant import AssistantIn
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 log = logging.getLogger("tavat.admin_assistant")
@@ -41,24 +40,24 @@ def _tools(claims: dict, actions: list[dict]):
             await _require(conn)
             return json.dumps(_plain(await conn.fetch(sql, *args)), ensure_ascii=False, default=str)
 
-    @beta_async_tool
+    @beta_async_tool(eager_input_streaming=True)
     async def overview() -> str:
         """Números gerais: empresas, colaboradores, MRR estimado, profissionais, vagas, GMV e comissão em 30 dias."""
         return await q("select * from platform.admin_overview()")
 
-    @beta_async_tool
+    @beta_async_tool(eager_input_streaming=True)
     async def list_tenants() -> str:
         """Empresas com plano, status da assinatura, pessoas usadas e limite, fim da demonstração (ends_at) e mensal estimado."""
         return await q("select * from platform.admin_tenants()")
 
-    @beta_async_tool
+    @beta_async_tool(eager_input_streaming=True)
     async def list_plans() -> str:
         """Planos de assinatura: tipo, preço por pessoa, mínimo, limite de pessoas, duração e recursos."""
         return await q("""select id, name, kind, price_per_employee_cents / 100.0 as price_per_employee,
                                  min_monthly_cents / 100.0 as min_monthly, max_employees, duration_hours,
                                  contact_sales, public, active, features from billing.plans order by sort""")
 
-    @beta_async_tool
+    @beta_async_tool(eager_input_streaming=True)
     async def list_signups(status: str = "pending") -> str:
         """Cadastros vindos da landing.
 
@@ -67,7 +66,7 @@ def _tools(claims: dict, actions: list[dict]):
         """
         return await q("select kind, company, city, status, created_at from platform.admin_signups($1)", status)
 
-    @beta_async_tool
+    @beta_async_tool(eager_input_streaming=True)
     async def list_opportunities(status: str = "open") -> str:
         """Vagas do marketplace com empresa, data, valor da diária e candidaturas.
 
@@ -76,7 +75,7 @@ def _tools(claims: dict, actions: list[dict]):
         """
         return await q("select * from platform.admin_opportunities($1)", status)
 
-    @beta_async_tool
+    @beta_async_tool(eager_input_streaming=True)
     async def recent_activity(limit: int = 30) -> str:
         """O que as empresas fizeram recentemente (escalas, vagas, cadastros, assinaturas), agrupado e sem dados pessoais.
 
@@ -85,7 +84,7 @@ def _tools(claims: dict, actions: list[dict]):
         """
         return await q("select * from platform.admin_activity($1)", min(limit, 100))
 
-    @beta_async_tool
+    @beta_async_tool(eager_input_streaming=True)
     async def suggest_extend(tenant_id: str, hours: int, reason: str) -> str:
         """Sugere prorrogar a demonstração ou POC de uma empresa. Mostra um botão; a pessoa confirma.
 
@@ -98,7 +97,7 @@ def _tools(claims: dict, actions: list[dict]):
         actions.append({"type": "extend", "tenant_id": tenant_id, "hours": max(1, min(hours, 2160)), "reason": reason[:200]})
         return "Sugestão mostrada para a pessoa confirmar."
 
-    @beta_async_tool
+    @beta_async_tool(eager_input_streaming=True)
     async def suggest_open_tenant(tenant_id: str, name: str) -> str:
         """Mostra um botão para abrir a ficha de uma empresa no backoffice.
 
@@ -121,27 +120,28 @@ async def assistant_status(claims: dict = Depends(current_claims)):
     return {"enabled": ai.enabled()}
 
 
+TOOL_LABELS = {"suggest_extend": "Preparando a prorrogação…", "suggest_open_tenant": "Apontando a empresa…"}
+
+
 @router.post("/assistant")
-async def admin_assistant(body: AssistantIn, claims: dict = Depends(current_claims)):
+async def admin_assistant(body: ai.chat.ChatIn, request: Request, claims: dict = Depends(current_claims)):
     async with user_tx(claims) as conn:
         await _require(conn)
     if not ai.enabled():
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "Assistente indisponível: configure ANTHROPIC_API_KEY no .env da API.")
     actions: list[dict] = []
-    result = await ai.run_tools(
-        use="admin_assistant",
-        system=await ai.knowledge.system(SYSTEM, dynamic=f"Hoje é {date.today().isoformat()}."),
-        tools=_tools(claims, actions),
-        messages=ai.to_messages(body.messages),
-        max_tokens=6000,
-        max_iterations=8,
-        effort=get_settings().assistant_effort,
-        user_id=claims["sub"],
+    return await ai.chat.respond(
+        request, body, claims=claims, use="admin_assistant", tenant_id=None, actions=actions,
+        refusal_reply="Não consigo ajudar com esse pedido.", tool_labels=TOOL_LABELS,
+        run={
+            "system": await ai.knowledge.system(SYSTEM, dynamic=f"Hoje é {date.today().isoformat()}."),
+            "tools": _tools(claims, actions),
+            "max_tokens": 6000,
+            "max_iterations": 8,
+            "effort": get_settings().assistant_effort,
+        },
     )
-    if result.refused:
-        return {"reply": "Não consigo ajudar com esse pedido.", "actions": actions}
-    return {"reply": result.reply, "actions": actions}
 
 
 @router.get("/ai-usage")

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createContext, useContext, useState } from "react";
-import { api } from "@/lib/api";
+import { api, askStream } from "@/lib/api";
 import { TwoFactorPanel } from "./account";
 import { Icon, initials, Kpi, PageHead, Panel, Shell, type NavGroup } from "./shell";
 import { Alert, brl, errMsg, fmtDate, Modal, useApi } from "./ui";
@@ -637,8 +637,10 @@ function AdminAssistant({ userName }: { userName: string }) {
   const router = useRouter();
   const st = useApi<{ enabled: boolean }>("/admin/assistant/status");
   const [msgs, setMsgs] = useState<AsstMsg[]>([]);
+  const [conv, setConv] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
   const [err, setErr] = useState("");
   const [done, setDone] = useState<Record<string, string>>({});
   const off = st.data ? !st.data.enabled : false;
@@ -647,12 +649,17 @@ function AdminAssistant({ userName }: { userName: string }) {
     const q = t.trim();
     if (!q || busy || off) return;
     const next = [...msgs, { role: "user" as const, text: q }];
-    setMsgs(next); setText(""); setBusy(true); setErr("");
+    setMsgs(next); setText(""); setBusy(true); setErr(""); setStatus("Consultando o backoffice…");
+    let streamed = "";
+    const show = (t: string) => setMsgs([...next, { role: "assistant", text: t }]);
     try {
-      const r = await api<{ reply: string; actions: AsstAction[] }>("/admin/assistant", { method: "POST",
-        body: JSON.stringify({ messages: next.slice(-20).map(({ role, text }) => ({ role, text })) }) });
+      const r = await askStream<AsstAction>("/admin/assistant", { message: q, conversation_id: conv }, {
+        onText: (c) => { streamed += c; setStatus(""); show(streamed); },
+        onTool: (label) => { streamed = ""; setMsgs(next); setStatus(label); },
+      });
       setMsgs([...next, { role: "assistant", text: r.reply || "Pronto.", actions: r.actions }]);
-    } catch (e) { setErr(errMsg(e)); setMsgs(msgs); setText(q); } finally { setBusy(false); }
+      if (r.conversation_id) setConv(r.conversation_id);
+    } catch (e) { setErr(errMsg(e)); setMsgs(msgs); setText(q); } finally { setBusy(false); setStatus(""); }
   }
   async function run(a: AsstAction, key: string) {
     if (a.type === "open_tenant") return router.push(`/admin/empresas?q=${encodeURIComponent(a.name)}`);
@@ -667,7 +674,7 @@ function AdminAssistant({ userName }: { userName: string }) {
       <div className="ah">
         <span className="ic"><Icon name="spark" /></span>
         <div><h2>Assistente Tavat</h2><p>Empresas, planos e marketplace</p></div>
-        <button className="ib" onClick={() => { setMsgs([]); setErr(""); }} aria-label="Nova conversa" title="Nova conversa"><Icon name="plus" size={17} /></button>
+        <button className="ib" onClick={() => { setMsgs([]); setConv(null); setErr(""); }} aria-label="Nova conversa" title="Nova conversa"><Icon name="plus" size={17} /></button>
       </div>
       <div className="ab" aria-live="polite">
         {!msgs.length && (
@@ -690,7 +697,7 @@ function AdminAssistant({ userName }: { userName: string }) {
                 })}</div>
               )}
             </div>))}
-        {busy && <div className="bot typing">Consultando o backoffice…</div>}
+        {busy && status && <div className="bot typing">{status}</div>}
         {err && <Alert>{err}</Alert>}
       </div>
       <div className="af">

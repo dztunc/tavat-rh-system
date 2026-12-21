@@ -13,8 +13,7 @@ from typing import Literal
 from uuid import UUID
 
 from anthropic.lib.tools import beta_async_tool
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from .. import ai
 from ..auth import current_claims
@@ -48,19 +47,10 @@ Como trabalhar:
 - Datas no formato dd/mm. Meses no formato AAAA-MM nas ferramentas."""
 
 
-class ChatMsg(BaseModel):
-    role: Literal["user", "assistant"]
-    text: str = Field(max_length=8000)
-
-
-class AssistantIn(BaseModel):
-    messages: list[ChatMsg] = Field(min_length=1, max_length=30)
-
-
 def _tools(claims: dict, tenant_id: UUID, actions: list[dict]):
     """Ferramentas presas à identidade e à empresa de quem chamou."""
 
-    @beta_async_tool
+    @beta_async_tool(eager_input_streaming=True)
     async def list_teams() -> str:
         """Lista as equipes que a pessoa pode gerenciar nesta empresa, com unidade e número de colaboradores ativos."""
         async with user_tx(claims) as conn:
@@ -75,7 +65,7 @@ def _tools(claims: dict, tenant_id: UUID, actions: list[dict]):
                    order by b.name, d.name, t.name""", tenant_id)
         return json.dumps([dict(r) for r in rows], ensure_ascii=False)
 
-    @beta_async_tool
+    @beta_async_tool(eager_input_streaming=True)
     async def team_overview(team_id: str, month: str) -> str:
         """Resumo de uma equipe num mês: regras, cobertura mínima por dia da semana, ausências e escalas existentes.
 
@@ -113,7 +103,7 @@ def _tools(claims: dict, tenant_id: UUID, actions: list[dict]):
             "versions": [dict(v) for v in versions],
         }, ensure_ascii=False)
 
-    @beta_async_tool
+    @beta_async_tool(eager_input_streaming=True)
     async def generate_schedule_suggestion(team_id: str, month: str, notes: str = "") -> str:
         """Roda o motor de escalas e cria um RASCUNHO de escala para a equipe no mês. Não publica nada.
 
@@ -134,7 +124,7 @@ def _tools(claims: dict, tenant_id: UUID, actions: list[dict]):
                            "changes_vs_previous": s.get("changes_vs_previous"), "messages": s.get("messages")},
                           ensure_ascii=False, default=str)
 
-    @beta_async_tool
+    @beta_async_tool(eager_input_streaming=True)
     async def schedule_gaps(version_id: str) -> str:
         """Mostra os dias com falta de gente e os conflitos (regras da CLT) de uma versão de escala.
 
@@ -153,8 +143,17 @@ def _tools(claims: dict, tenant_id: UUID, actions: list[dict]):
     return [list_teams, team_overview, generate_schedule_suggestion, schedule_gaps]
 
 
+TOOL_LABELS = {
+    "list_teams": "Consultando as equipes…",
+    "team_overview": "Lendo as regras e ausências da equipe…",
+    "generate_schedule_suggestion": "Montando o rascunho da escala…",
+    "schedule_gaps": "Conferindo as lacunas da escala…",
+}
+
+
 @router.post("/tenants/{tenant_id}/assistant")
-async def assistant(tenant_id: UUID, body: AssistantIn, claims: dict = Depends(current_claims)):
+async def assistant(tenant_id: UUID, body: ai.chat.ChatIn, request: Request, claims: dict = Depends(current_claims)):
+    """Pergunta ao assistente. Com `Accept: text/event-stream`, a resposta vem em streaming (veja app.ai.chat)."""
     if not ai.enabled():
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "Assistente indisponível: configure ANTHROPIC_API_KEY no .env da API.")
@@ -166,18 +165,32 @@ async def assistant(tenant_id: UUID, body: AssistantIn, claims: dict = Depends(c
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Somente RH e gerentes")
 
     actions: list[dict] = []
-    result = await ai.run_tools(
-        use="assistant",
-        system=await ai.knowledge.system(SYSTEM, dynamic=f"Hoje é {date.today().isoformat()}."),
-        tools=_tools(claims, tenant_id, actions),
-        messages=ai.to_messages(body.messages),
-        max_tokens=8000,
-        max_iterations=8,
-        effort=get_settings().assistant_effort,
-        tenant_id=tenant_id,
-        user_id=claims["sub"],
+    return await ai.chat.respond(
+        request, body, claims=claims, use="assistant", tenant_id=tenant_id, actions=actions,
+        refusal_reply="Não consigo ajudar com esse pedido. Posso montar ou revisar escalas da sua equipe.",
+        tool_labels=TOOL_LABELS,
+        run={
+            "system": await ai.knowledge.system(SYSTEM, dynamic=f"Hoje é {date.today().isoformat()}."),
+            "tools": _tools(claims, tenant_id, actions),
+            "max_tokens": 8000,
+            "max_iterations": 8,
+            "effort": get_settings().assistant_effort,
+        },
     )
-    if result.refused:
-        return {"reply": "Não consigo ajudar com esse pedido. Posso montar ou revisar escalas da sua equipe.",
-                "actions": actions}
-    return {"reply": result.reply, "actions": actions}
+
+
+@router.get("/ai/conversations")
+async def list_conversations(use: Literal["assistant", "admin_assistant", "docs"], tenant_id: UUID | None = None,
+                             claims: dict = Depends(current_claims)):
+    """Conversas da própria pessoa com um assistente, das mais recentes (guardadas por 90 dias)."""
+    return await ai.conversations.list_for(claims, use, tenant_id)
+
+
+@router.get("/ai/conversations/{conversation_id}")
+async def get_conversation(conversation_id: UUID, claims: dict = Depends(current_claims)):
+    return await ai.conversations.read(claims, conversation_id)
+
+
+@router.delete("/ai/conversations/{conversation_id}", status_code=204)
+async def delete_conversation(conversation_id: UUID, claims: dict = Depends(current_claims)) -> None:
+    await ai.conversations.delete(claims, conversation_id)

@@ -15,7 +15,7 @@ from app.financial.adapters.gateways.asaas import AsaasClient, AsaasGateway, map
 from app.financial.adapters.gateways.fake import FakeGateway
 from app.financial.errors import GatewayRejected, GatewayUnavailable, UnknownGateway
 
-from ..conftest import TENANT_B
+from ..conftest import TENANT_B, invoice_by_charge, sub_ref
 from .test_phase05 import INFO, sandbox_b
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -169,8 +169,7 @@ async def test_troca_de_gateway_encerra_a_antiga_e_cria_no_novo(client, h, monke
                               json={"plan_id": "starter", "seats": 50, **INFO})
         assert r.status_code == 200 and r.json()["provider"] == "simulated"
         async with db.system_tx() as conn:
-            old_id = await conn.fetchval("""select provider_subscription_id from billing.subscriptions
-                                            where tenant_id = $1::uuid and status <> 'cancelled'""", TENANT_B)
+            old_id = await sub_ref(conn, TENANT_B)
         assert old_id.startswith("sim_")
 
         monkeypatch.setitem(registry._instances, "asaas", mock_asaas(handler))
@@ -185,10 +184,13 @@ async def test_troca_de_gateway_encerra_a_antiga_e_cria_no_novo(client, h, monke
         assert ("cancel_subscription", {"subscription_id": old_id}) in fake.calls
         assert ("POST", "/v3/customers") in seen and ("POST", "/v3/subscriptions") in seen
         async with db.system_tx() as conn:
-            sub = await conn.fetchrow("""select provider, provider_subscription_id from billing.subscriptions
-                                         where tenant_id = $1::uuid and status <> 'cancelled'""", TENANT_B)
-            cus = await conn.fetchrow("select provider, provider_customer_id from billing.customers where tenant_id = $1::uuid",
-                                      TENANT_B)
+            sub = (await conn.fetchval("""select provider from billing.subscriptions
+                                          where tenant_id = $1::uuid and status <> 'cancelled'""", TENANT_B),
+                   await sub_ref(conn, TENANT_B))
+            cus = await conn.fetchrow(
+                """select c.provider, r.external_id from billing.customers c join billing.external_references r
+                     on r.entity_type = 'customer' and r.entity_id = c.tenant_id and r.provider = c.provider
+                   where c.tenant_id = $1::uuid""", TENANT_B)
             ops = {(o["operation"], o["provider"], o["status"]) for o in await conn.fetch(
                 "select operation, provider, status from billing.provider_operations where tenant_id = $1::uuid", TENANT_B)}
         assert tuple(sub) == ("asaas", "sub_asaas_1") and tuple(cus) == ("asaas", "cus_asaas_1")

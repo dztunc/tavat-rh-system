@@ -11,7 +11,7 @@ from app.config import get_settings
 from app.financial.money import apply_bps, to_cents, to_reais
 from app.routers.billing import monthly_value_cents
 
-from ..conftest import TENANT_B
+from ..conftest import TENANT_B, invoice_by_charge, sub_ref
 from .test_dec_fin_b import sub_b, subscribe
 from .test_phase05 import psid_b, sandbox_b, webhook
 
@@ -44,7 +44,7 @@ async def test_mensalidade_sem_erro_de_float():
     assert isinstance(monthly_value_cents(plan, 47), int)
 
 
-# ------------------------------------------------------------ banco: reais e centavos sempre iguais (entrega 1)
+# ------------------------------------------------------------ banco: só centavos (entrega 2)
 @pytest_asyncio.fixture(loop_scope="session")
 async def plan_tmp(client):
     yield "zz-centavos"
@@ -52,27 +52,18 @@ async def plan_tmp(client):
         await conn.execute("delete from billing.plans where id = 'zz-centavos'")
 
 
-async def test_gatilho_mantem_reais_e_centavos_iguais(client, plan_tmp):
+async def test_cobranca_so_tem_centavos(client):
+    """Entrega 2 (contract): as colunas em reais e os gatilhos de sincronia saíram; os ids do gateway também."""
+    old = {("plans", "price_per_employee"), ("plans", "min_monthly"), ("subscriptions", "price_per_employee"),
+           ("subscriptions", "monthly_value"), ("subscriptions", "pending_price_per_employee"),
+           ("subscriptions", "pending_monthly_value"), ("subscriptions", "provider_subscription_id"),
+           ("invoices", "amount"), ("invoices", "net_amount"), ("invoices", "provider_payment_id"),
+           ("customers", "provider_customer_id")}
     async with db.system_tx() as conn:
-        # Quem ainda grava reais (seed, telas antigas) ganha os centavos.
-        await conn.execute("insert into billing.plans (id, name, price_per_employee, min_monthly) values ($1, 'T', 4.99, 199)",
-                           plan_tmp)
-        row = await conn.fetchrow("select * from billing.plans where id = $1", plan_tmp)
-        assert (row["price_per_employee_cents"], row["min_monthly_cents"]) == (499, 19900)
-        # Quem grava centavos (o financeiro) mantém os reais para quem ainda lê reais.
-        await conn.execute("update billing.plans set price_per_employee_cents = 450 where id = $1", plan_tmp)
-        assert await conn.fetchval("select price_per_employee from billing.plans where id = $1", plan_tmp) == Decimal("4.50")
-        await conn.execute("update billing.plans set min_monthly = 250.5 where id = $1", plan_tmp)
-        assert await conn.fetchval("select min_monthly_cents from billing.plans where id = $1", plan_tmp) == 25050
-        # Todas as linhas existentes batem.
-        for table, pairs in {"billing.plans": [("price_per_employee", "price_per_employee_cents"),
-                                               ("min_monthly", "min_monthly_cents")],
-                             "billing.subscriptions": [("monthly_value", "monthly_value_cents"),
-                                                       ("price_per_employee", "price_per_employee_cents"),
-                                                       ("pending_monthly_value", "pending_monthly_value_cents")],
-                             "billing.invoices": [("amount", "amount_cents"), ("net_amount", "net_amount_cents")]}.items():
-            for n, c in pairs:
-                assert await conn.fetchval(f"select count(*) from {table} where {c} is distinct from round({n} * 100)") == 0
+        cols = {(r["table_name"], r["column_name"]) for r in await conn.fetch(
+            "select table_name, column_name from information_schema.columns where table_schema = 'billing'")}
+        assert not (old & cols)
+        assert not await conn.fetchval("select count(*) from pg_proc where proname like '%sync_cents'")
 
 
 async def test_backoffice_grava_preco_em_centavos(client, h, plan_tmp):
@@ -80,7 +71,10 @@ async def test_backoffice_grava_preco_em_centavos(client, h, plan_tmp):
     assert (await client.post("/admin/plans", headers=h("tavat"), json=body)).status_code == 201
     async with db.system_tx() as conn:
         row = await conn.fetchrow("select * from billing.plans where id = $1", plan_tmp)
-    assert (row["price_per_employee_cents"], row["min_monthly_cents"], row["min_monthly"]) == (499, 30, Decimal("0.30"))
+    assert (row["price_per_employee_cents"], row["min_monthly_cents"]) == (499, 30)
+    # A lista do backoffice continua em reais, com os mesmos nomes.
+    listed = next(p for p in (await client.get("/admin/plans", headers=h("tavat"))).json() if p["id"] == plan_tmp)
+    assert (float(listed["price_per_employee"]), float(listed["min_monthly"])) == (4.99, 0.3)
 
 
 # ------------------------------------------------------------ fluxo: webhook, mudança pendente e JSON da tela
@@ -100,9 +94,8 @@ async def test_valor_do_gateway_vira_centavos_e_a_tela_continua_em_reais(client,
                "dueDate": "2026-12-25", "billingType": "PIX", "status": "RECEIVED", "paymentDate": "2026-12-24"}
         assert await webhook(client, "f05_c1", "PAYMENT_RECEIVED", pay) == "paid"
         async with db.system_tx() as conn:
-            inv = await conn.fetchrow("select amount_cents, net_amount_cents, amount from billing.invoices "
-                                      "where provider_payment_id = $1", pay["id"])
-        assert (inv["amount_cents"], inv["net_amount_cents"], inv["amount"]) == (23500, 23147, Decimal("235.00"))
+            inv = await invoice_by_charge(conn, pay["id"])
+        assert (inv["amount_cents"], inv["net_amount_cents"]) == (23500, 23147)
         sub = await sub_b()
         assert (sub["monthly_value_cents"], sub["status"]) == (23500, "active")
         ov = (await client.get(f"/tenants/{TENANT_B}/billing", headers=h("rh_b"))).json()
@@ -131,5 +124,4 @@ async def test_mudanca_pendente_compara_centavos_exatos(client, h, token):
         assert await webhook(client, "f05_c3", "PAYMENT_RECEIVED",
                              base | {"id": f"pay_f05_{time.time_ns()}", "value": 235.0}) == "paid"
         sub = await sub_b()
-        assert (sub["seats"], sub["monthly_value_cents"], sub["monthly_value"], sub["pending_monthly_value_cents"]) == \
-            (47, 23500, Decimal("235.00"), None)
+        assert (sub["seats"], sub["monthly_value_cents"], sub["pending_monthly_value_cents"]) == (47, 23500, None)

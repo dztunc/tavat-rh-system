@@ -11,7 +11,8 @@ from app.financial.errors import GatewayUnavailable
 from app.config import Settings, get_settings
 from app.routers import billing
 
-from ..conftest import TENANT_B, USERS, post_webhook
+from ..conftest import (TENANT_B, USERS, billing_restore, billing_snapshot, invoice_by_charge, post_webhook,
+                        set_sub_ref, sub_ref)
 from ..test_phase1 import promoted
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -29,25 +30,14 @@ def cfg(**kw) -> Settings:
 async def sandbox_b():
     """Assinatura da empresa B como no seed ao final, e o rh_b como admin durante o teste."""
     async with db.system_tx() as conn:
-        snap = dict(await conn.fetchrow("select * from billing.subscriptions where tenant_id = $1::uuid", TENANT_B))
+        snap = await billing_snapshot(conn, TENANT_B)
     try:
         async with promoted(USERS["rh_b"], TENANT_B):
             yield snap
     finally:
         async with db.system_tx() as conn:
-            await conn.execute("delete from billing.invoices where tenant_id = $1::uuid", TENANT_B)
-            await conn.execute("delete from billing.customers where tenant_id = $1::uuid", TENANT_B)
-            await conn.execute("delete from billing.provider_operations where tenant_id = $1::uuid", TENANT_B)
             await conn.execute("delete from billing.webhook_events where id like 'f05_%'")
-            await conn.execute(
-                """update billing.subscriptions set plan_id = $2, status = $3, seats = $4, price_per_employee = $5,
-                     ends_at = $6, trial_ends_at = $7, provider = $8, provider_subscription_id = $9, billing_type = $10,
-                     monthly_value = $11, next_due_date = $12, past_due_since = $13, grace_until = $14,
-                     pending_plan_id = null, pending_seats = null, pending_price_per_employee = null,
-                     pending_monthly_value = null, pending_since = null where id = $1""",
-                snap["id"], snap["plan_id"], snap["status"], snap["seats"], snap["price_per_employee"], snap["ends_at"],
-                snap["trial_ends_at"], snap["provider"], snap["provider_subscription_id"], snap["billing_type"],
-                snap["monthly_value"], snap["next_due_date"], snap["past_due_since"], snap["grace_until"])
+            await billing_restore(conn, snap)
 
 
 async def contract(client, h, seats: int = 50):
@@ -57,8 +47,7 @@ async def contract(client, h, seats: int = 50):
 
 async def psid_b() -> str:
     async with db.system_tx() as conn:
-        return await conn.fetchval("select provider_subscription_id from billing.subscriptions where tenant_id = $1::uuid "
-                                   "and status <> 'cancelled'", TENANT_B)
+        return await sub_ref(conn, TENANT_B)
 
 
 # ------------------------------------------------------------ R1 e R8: gateway e ambiente explícitos
@@ -113,8 +102,7 @@ async def test_contratacao_registra_operacoes(client, h):
 async def test_timeout_fica_desconhecido_e_concilia_sem_duplicar(client, h, monkeypatch):
     async with sandbox_b():
         async with db.system_tx() as conn:          # empresa sem assinatura no gateway ainda
-            await conn.execute("update billing.subscriptions set provider_subscription_id = null where tenant_id = $1::uuid",
-                               TENANT_B)
+            await set_sub_ref(conn, TENANT_B, None)
         created = []
 
         async def timeout(**kw):
@@ -145,8 +133,7 @@ async def test_timeout_fica_desconhecido_e_concilia_sem_duplicar(client, h, monk
 async def test_timeout_e_gateway_sem_registro_cria_de_novo(client, h, monkeypatch):
     async with sandbox_b():
         async with db.system_tx() as conn:
-            await conn.execute("update billing.subscriptions set provider_subscription_id = null where tenant_id = $1::uuid",
-                               TENANT_B)
+            await set_sub_ref(conn, TENANT_B, None)
         real = registry.get("simulated").create_subscription
         calls = {"n": 0}
 
@@ -172,8 +159,7 @@ async def test_timeout_e_gateway_sem_registro_cria_de_novo(client, h, monkeypatc
 async def test_contratacao_simultanea_espera(client, h):
     async with sandbox_b():
         async with db.system_tx() as conn:
-            await conn.execute("update billing.subscriptions set provider_subscription_id = null where tenant_id = $1::uuid",
-                               TENANT_B)
+            await set_sub_ref(conn, TENANT_B, None)
             await conn.execute(
                 """insert into billing.provider_operations (id, tenant_id, provider, environment, operation, external_reference)
                    values (gen_random_uuid(), $1::uuid, 'simulated', 'simulated', 'create_subscription', 'tavat-sub-x')""",
@@ -246,12 +232,10 @@ async def test_webhook_antes_da_assinatura_fica_pendente_e_reprocessa(client, h)
             # Reentrega de evento ainda pendente tenta de novo (não responde "repetido").
             assert (await webhook(client, "f05_7", "PAYMENT_CREATED", pay)) == billing.WAITING
             async with db.system_tx() as conn:
-                await conn.execute("""update billing.subscriptions set provider_subscription_id = 'sub_f05_ainda_nao_gravada'
-                                      where tenant_id = $1::uuid and status <> 'cancelled'""", TENANT_B)
+                await set_sub_ref(conn, TENANT_B, "sub_f05_ainda_nao_gravada", "asaas")
             assert await billing.process_event("f05_7") == "pending"
             async with db.system_tx() as conn:
-                inv = await conn.fetchrow("select subscription_id from billing.invoices where provider_payment_id = $1",
-                                          pay["id"])
+                inv = await invoice_by_charge(conn, pay["id"])
                 assert inv["subscription_id"] is not None
     finally:
         s.asaas_webhook_token = ""

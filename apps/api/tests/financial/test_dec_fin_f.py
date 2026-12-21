@@ -40,20 +40,20 @@ async def make_active(seats: int = 40, monthly: int = 20000, due_in: int = 15):
     async with db.system_tx() as conn:
         await conn.execute(
             """update billing.subscriptions set status = 'active', plan_id = 'starter', seats = $2, monthly_value_cents = $3,
-                 next_due_date = current_date + $4::int, trial_ends_at = null, ends_at = null,
+                 next_due_date = $4::date, trial_ends_at = null, ends_at = null,
                  pending_plan_id = null, pending_seats = null, pending_monthly_value_cents = null
-               where tenant_id = $1::uuid and status <> 'cancelled'""", TENANT_B, seats, monthly, due_in)
+               where tenant_id = $1::uuid and status <> 'cancelled'""", TENANT_B, seats, monthly, date.today() + timedelta(days=due_in))
 
 
 async def invoices(kind: str | None = None) -> list[dict]:
     async with db.system_tx() as conn:
         return [dict(r) for r in await conn.fetch(
-            """select id, kind, status, amount_cents, provider_payment_id from billing.invoices
-               where tenant_id = $1::uuid and ($2::text is null or kind = $2) order by created_at""", TENANT_B, kind)]
+            """select id, kind, status, amount_cents, (select a.external_id from billing.payment_attempts a where a.invoice_id = i.id order by a.created_at limit 1) as charge_id
+               from billing.invoices i where tenant_id = $1::uuid and ($2::text is null or kind = $2) order by created_at""", TENANT_B, kind)]
 
 
 def charge_payment(inv: dict, status: str = "RECEIVED") -> dict:
-    return {"id": inv["provider_payment_id"], "value": inv["amount_cents"] / 100, "dueDate": date.today().isoformat(),
+    return {"id": inv["charge_id"], "value": inv["amount_cents"] / 100, "dueDate": date.today().isoformat(),
             "billingType": "PIX", "status": status, "paymentDate": date.today().isoformat()}
 
 

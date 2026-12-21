@@ -91,6 +91,67 @@ def billing_queue_local(monkeypatch):
     return sent
 
 
+# ---------------------------------------------------------------- cobrança: estado de uma empresa e ids do gateway
+# Os ids do gateway ficam em billing.external_references e billing.payment_attempts (ADR-006).
+async def billing_snapshot(conn, tenant: str) -> dict:
+    snap = dict(await conn.fetchrow("select * from billing.subscriptions where tenant_id = $1::uuid", tenant))
+    snap["_refs"] = [dict(r) for r in await conn.fetch(
+        "select * from billing.external_references where tenant_id = $1::uuid", tenant)]
+    return snap
+
+
+async def billing_restore(conn, snap: dict) -> None:
+    """Volta a assinatura, os ids do gateway e apaga faturas, cliente e operações criados no teste."""
+    tenant = snap["tenant_id"]
+    await conn.execute(
+        """update billing.subscriptions set plan_id = $2, status = $3, seats = $4, price_per_employee_cents = $5,
+             ends_at = $6, trial_ends_at = $7, provider = $8, billing_type = $9, monthly_value_cents = $10,
+             next_due_date = $11, past_due_since = $12, grace_until = $13,
+             pending_plan_id = null, pending_seats = null, pending_price_per_employee_cents = null,
+             pending_monthly_value_cents = null, pending_since = null, pending_charge_invoice_id = null where id = $1""",
+        snap["id"], snap["plan_id"], snap["status"], snap["seats"], snap["price_per_employee_cents"], snap["ends_at"],
+        snap["trial_ends_at"], snap["provider"], snap["billing_type"], snap["monthly_value_cents"],
+        snap["next_due_date"], snap["past_due_since"], snap["grace_until"])
+    await conn.execute("delete from billing.invoices where tenant_id = $1", tenant)
+    await conn.execute("delete from billing.customers where tenant_id = $1", tenant)
+    await conn.execute("delete from billing.provider_operations where tenant_id = $1", tenant)
+    await conn.execute("delete from billing.external_references where tenant_id = $1", tenant)
+    for r in snap["_refs"]:
+        await conn.execute(
+            """insert into billing.external_references (id, entity_type, entity_id, tenant_id, provider, environment,
+                 external_id, created_at) values ($1, $2, $3, $4, $5, $6, $7, $8)""",
+            r["id"], r["entity_type"], r["entity_id"], r["tenant_id"], r["provider"], r["environment"],
+            r["external_id"], r["created_at"])
+
+
+async def sub_ref(conn, tenant: str) -> str | None:
+    """Id no gateway da assinatura vigente da empresa (o mais recente)."""
+    return await conn.fetchval(
+        """select r.external_id from billing.external_references r join billing.subscriptions s on s.id = r.entity_id
+           where r.entity_type = 'subscription' and s.tenant_id = $1::uuid and s.status <> 'cancelled'
+           order by r.created_at desc, r.id desc limit 1""", tenant)
+
+
+async def set_sub_ref(conn, tenant: str, external_id: str | None, provider: str = "simulated") -> None:
+    """Troca o id no gateway da assinatura vigente (None: assinatura ainda sem id no gateway)."""
+    sid = await conn.fetchval("select id from billing.subscriptions where tenant_id = $1::uuid and status <> 'cancelled'",
+                              tenant)
+    await conn.execute("delete from billing.external_references where entity_type = 'subscription' and entity_id = $1",
+                       sid)
+    if external_id:
+        await conn.execute(
+            """insert into billing.external_references (entity_type, entity_id, tenant_id, provider, environment, external_id)
+               values ('subscription', $1, $2::uuid, $3, $4, $5)""",
+            sid, tenant, provider, "simulated" if provider == "simulated" else "sandbox", external_id)
+
+
+async def invoice_by_charge(conn, charge_id: str):
+    """Fatura de uma cobrança do gateway (pela tentativa)."""
+    return await conn.fetchrow(
+        """select i.* from billing.payment_attempts a join billing.invoices i on i.id = a.invoice_id
+           where a.external_id = $1 order by a.created_at limit 1""", charge_id)
+
+
 async def post_webhook(client, body: dict, token: str):
     """Manda o webhook e, se ele foi aceito para processar, roda o job do worker. Devolve (resposta, resultado)."""
     from app.routers import billing

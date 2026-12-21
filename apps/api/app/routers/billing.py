@@ -231,10 +231,9 @@ async def _ensure_customer(tenant_id: UUID, info: BillingInfo, actor: str | None
     gw = gateways.current()
     doc = _doc(info.cpf_cnpj)
     async with system_tx() as conn:
-        cur = await conn.fetchrow("select provider, provider_customer_id from billing.customers where tenant_id = $1",
-                                  tenant_id)
-    if cur and gateways.for_record(cur["provider"]).name == gw.name:
-        cid = cur["provider_customer_id"]
+        cur = await _current_ref(conn, "customer", tenant_id, gw)
+    if cur:
+        cid = cur["external_id"]
         await _gateway_op(gw, tenant_id, "update_customer", str(tenant_id), actor=actor, request={"customer": cid},
                           call=lambda: gw.update_customer(cid, name=info.billing_name, cpf_cnpj=doc, email=info.email))
         async with system_tx() as conn:
@@ -252,12 +251,11 @@ async def _ensure_customer(tenant_id: UUID, info: BillingInfo, actor: str | None
         cid = await _gateway_op(gw, tenant_id, "create_customer", str(tenant_id), create, actor=actor)
     async with system_tx() as conn:
         await conn.execute(
-            """insert into billing.customers (tenant_id, provider, provider_customer_id, billing_name, cpf_cnpj, email)
-               values ($1, $2, $3, $4, $5, $6)
+            """insert into billing.customers (tenant_id, provider, billing_name, cpf_cnpj, email)
+               values ($1, $2, $3, $4, $5)
                on conflict (tenant_id) do update set provider = excluded.provider,
-                 provider_customer_id = excluded.provider_customer_id,
                  billing_name = excluded.billing_name, cpf_cnpj = excluded.cpf_cnpj, email = excluded.email,
-                 updated_at = now()""", tenant_id, gw.name, cid, info.billing_name, doc, info.email)
+                 updated_at = now()""", tenant_id, gw.name, info.billing_name, doc, info.email)
         await _external_ref(conn, "customer", tenant_id, tenant_id, gw, cid)
     return cid
 
@@ -269,8 +267,34 @@ async def _orphan_subscription(gw: PaymentGateway, tenant_id: UUID) -> str | Non
             """select o.external_id from billing.provider_operations o
                where o.tenant_id = $1 and o.operation = 'create_subscription' and o.status = 'succeeded'
                  and o.provider = $2 and o.external_id is not null
-                 and not exists (select 1 from billing.subscriptions s where s.provider_subscription_id = o.external_id)
+                 and not exists (select 1 from billing.external_references r where r.entity_type = 'subscription'
+                                   and r.provider = o.provider and r.external_id = o.external_id)
                order by o.created_at desc limit 1""", tenant_id, gw.name)
+
+
+async def _current_ref(conn, entity_type: str, entity_id: UUID, gw: PaymentGateway | None = None):
+    """Id mais recente do registro (ADR-006): provider, environment e external_id, ou None. Com gw, só o daquele
+    gateway e ambiente."""
+    return await conn.fetchrow(
+        """select provider, environment, external_id from billing.external_references
+           where entity_type = $1 and entity_id = $2 and ($3::text is null or (provider = $3 and environment = $4))
+           order by created_at desc, id desc limit 1""",
+        entity_type, entity_id, gw and gw.name, gw and gw.environment)
+
+
+async def _invoice_by_charge(conn, external_id: str, provider: str, lock: bool = False):
+    """Fatura de uma cobrança do gateway, achada pela tentativa (ADR-006). Com lock, trava a fatura e serializa quem
+    for criar a fatura da mesma cobrança (dois eventos dela ao mesmo tempo não criam duas)."""
+    if lock:
+        await conn.execute("select pg_advisory_xact_lock(hashtextextended('billing-charge:' || $1, 0))", external_id)
+    return await conn.fetchrow(
+        """select i.id, i.status from billing.payment_attempts a join billing.invoices i on i.id = a.invoice_id
+           where a.external_id = $1 order by (a.provider = $2) desc, a.created_at desc limit 1"""
+        + (" for update of i" if lock else ""), external_id, provider)
+
+
+_LAST_ATTEMPT = """(select a.external_id from billing.payment_attempts a where a.invoice_id = i.id
+                    order by (a.provider = i.provider) desc, a.created_at desc limit 1)"""
 
 
 async def _external_ref(conn, entity_type: str, entity_id: UUID, tenant_id: UUID, gw: PaymentGateway,
@@ -328,12 +352,12 @@ def upgrade_difference_cents(old_cents: int, new_cents: int, next_due: date, tod
 async def _cancel_charge(invoice_id: UUID, actor: str | None = None) -> None:
     """Cancela uma cobrança avulsa ainda aberta (no gateway de origem e aqui). Falha no gateway só fica registrada."""
     async with system_tx() as conn:
-        inv = await conn.fetchrow("select tenant_id, provider, provider_payment_id, status from billing.invoices "
-                                  "where id = $1", invoice_id)
-    if inv is None or inv["status"] not in ("pending", "overdue"):
+        inv = await conn.fetchrow(f"select i.tenant_id, i.provider, i.status, {_LAST_ATTEMPT} as charge_id "
+                                  "from billing.invoices i where i.id = $1", invoice_id)
+    if inv is None or inv["status"] not in ("pending", "overdue") or inv["charge_id"] is None:
         return
     origin = gateways.for_record(inv["provider"])
-    pid = inv["provider_payment_id"]
+    pid = inv["charge_id"]
     try:
         await _gateway_op(origin, inv["tenant_id"], "cancel_payment", pid, actor=actor, call=lambda: origin.cancel_charge(pid))
     except (GatewayError, HTTPException) as exc:
@@ -383,14 +407,16 @@ async def _upgrade_charge(gw: PaymentGateway, tenant_id: UUID, customer_id: str,
     charge = await _gateway_op(gw, tenant_id, "create_payment", ref, create, op_id=op_id, subscription_id=sub["id"],
                                actor=actor, request={"value_cents": amount, "due": due.isoformat(), "kind": "upgrade"})
     async with system_tx() as conn:
-        inv_id = await conn.fetchval(
-            """insert into billing.invoices (tenant_id, subscription_id, provider, provider_payment_id, description,
-                 amount_cents, due_date, status, billing_type, invoice_url, bank_slip_url, kind)
-               values ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10, 'upgrade')
-               on conflict (provider_payment_id) do update set kind = 'upgrade', updated_at = now()
-               returning id""",
-            tenant_id, sub["id"], gw.name, charge.id, desc, amount, due, billing_type, charge.invoice_url,
-            charge.bank_slip_url)
+        found = await _invoice_by_charge(conn, charge.id, gw.name, lock=True)
+        if found:                                       # adotada (refeita depois de uma falha): só confirma o tipo
+            inv_id = await conn.fetchval("update billing.invoices set kind = 'upgrade', updated_at = now() "
+                                         "where id = $1 returning id", found["id"])
+        else:
+            inv_id = await conn.fetchval(
+                """insert into billing.invoices (tenant_id, subscription_id, provider, description, amount_cents, due_date,
+                     status, billing_type, invoice_url, bank_slip_url, kind)
+                   values ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, 'upgrade') returning id""",
+                tenant_id, sub["id"], gw.name, desc, amount, due, billing_type, charge.invoice_url, charge.bank_slip_url)
         await _attempt(conn, gw, inv_id, tenant_id, charge.id, "pending", amount, billing_type, charge.invoice_url,
                        charge.bank_slip_url)
         await conn.execute("update billing.subscriptions set pending_charge_invoice_id = $2 where id = $1",
@@ -412,9 +438,10 @@ async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, ne
     values = {"value_cents": value, "billing_type": info.billing_type, "description": desc}
     async with system_tx() as conn:
         sub = await conn.fetchrow(
-            """select id, provider, provider_subscription_id from billing.subscriptions
-               where tenant_id = $1 and status <> 'cancelled'""", tenant_id)
-    existing = sub["provider_subscription_id"] if sub else None
+            "select id, provider from billing.subscriptions where tenant_id = $1 and status <> 'cancelled'", tenant_id)
+        ref = sub and sub["provider"] and await _current_ref(conn, "subscription", sub["id"],
+                                                             gateways.for_record(sub["provider"]))
+    existing = ref["external_id"] if ref else None
     if existing and gateways.for_record(sub["provider"]).name != gw.name:
         # Troca de gateway: a assinatura antiga é encerrada no gateway de origem e nasce outra no atual.
         old, old_id = gateways.for_record(sub["provider"]), existing
@@ -448,23 +475,23 @@ async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, ne
 
     # DEC-FIN-B: o plano vigente não muda aqui. A contratação fica pendente até o pagamento confirmar
     # (_subscription_effect aplica). Quem não tem assinatura nasce "pending", sem acesso.
-    args = (plan["id"], seats, negotiated_cents, value, gw.name, psid, info.billing_type, first_due)
+    args = (plan["id"], seats, negotiated_cents, value, gw.name, info.billing_type, first_due)
     async with system_tx() as conn:
         sub = await conn.fetchrow(
             "select id from billing.subscriptions where tenant_id = $1 and status <> 'cancelled' for update", tenant_id)
         if sub:
             await conn.execute(
                 """update billing.subscriptions set pending_plan_id = $2, pending_seats = $3, pending_price_per_employee_cents = $4,
-                     pending_monthly_value_cents = $5, pending_since = now(), provider = $6, provider_subscription_id = $7,
-                     billing_type = $8, next_due_date = coalesce(next_due_date, $9) where id = $1""", sub["id"], *args)
+                     pending_monthly_value_cents = $5, pending_since = now(), provider = $6,
+                     billing_type = $7, next_due_date = coalesce(next_due_date, $8) where id = $1""", sub["id"], *args)
             sid = sub["id"]
         else:
             sid = await conn.fetchval(
                 """insert into billing.subscriptions (tenant_id, plan_id, status, seats, price_per_employee_cents,
-                     monthly_value_cents, provider, provider_subscription_id, billing_type, next_due_date,
+                     monthly_value_cents, provider, billing_type, next_due_date,
                      pending_plan_id, pending_seats, pending_price_per_employee_cents, pending_monthly_value_cents,
                      pending_since)
-                   values ($1, $2, 'pending', $3, $4, $5, $6, $7, $8, $9, $2, $3, $4, $5, now()) returning id""",
+                   values ($1, $2, 'pending', $3, $4, $5, $6, $7, $8, $2, $3, $4, $5, now()) returning id""",
                 tenant_id, *args)
         await conn.execute("""update billing.provider_operations set subscription_id = $2
                               where tenant_id = $1 and external_id = $3 and subscription_id is null""", tenant_id, sid, psid)
@@ -474,10 +501,10 @@ async def activate_paid(tenant_id: UUID, plan, seats: int, info: BillingInfo, ne
             # Sem dinheiro de verdade: cria a primeira fatura localmente para a tela e os testes terem o que mostrar.
             pay_id = f"sim_pay_{secrets.token_hex(6)}"
             inv_id = await conn.fetchval(
-                """insert into billing.invoices (tenant_id, subscription_id, provider, provider_payment_id, description,
-                     amount_cents, due_date, status, billing_type)
-                   values ($1, $2, $3, $4, $5, $6, $7, 'pending', $8) returning id""",
-                tenant_id, sid, gw.name, pay_id, desc, value, first_due, info.billing_type)
+                """insert into billing.invoices (tenant_id, subscription_id, provider, description, amount_cents, due_date,
+                     status, billing_type)
+                   values ($1, $2, $3, $4, $5, $6, 'pending', $7) returning id""",
+                tenant_id, sid, gw.name, desc, value, first_due, info.billing_type)
             await _attempt(conn, gw, inv_id, tenant_id, pay_id, "pending", value, info.billing_type)
         waiting = await conn.fetch(
             """update billing.webhook_events set next_attempt_at = now()
@@ -561,12 +588,10 @@ async def _resolve(conn, payment: dict, provider: str):
     """(tenant_id, subscription_id) da cobrança; WAITING se a assinatura está sendo criada; None se não achou."""
     psid = payment.get("subscription")
     if psid:
-        sub = await conn.fetchrow(          # referências externas (ADR-006); provider_subscription_id para o que é antigo
+        sub = await conn.fetchrow(          # referências externas (ADR-006); a do mesmo gateway primeiro
             """select s.id, s.tenant_id from billing.external_references r join billing.subscriptions s on s.id = r.entity_id
-               where r.entity_type = 'subscription' and r.provider = $2 and r.external_id = $1
-               order by s.created_at desc limit 1""", psid, provider) or await conn.fetchrow(
-            "select id, tenant_id from billing.subscriptions where provider_subscription_id = $1 order by created_at desc limit 1",
-            psid)
+               where r.entity_type = 'subscription' and r.external_id = $1
+               order by (r.provider = $2) desc, s.created_at desc limit 1""", psid, provider)
         if sub:
             return sub["tenant_id"], sub["id"]
         op = await conn.fetchrow(
@@ -625,7 +650,8 @@ async def process_event(event_id: str) -> str:
         gw = gateways.for_record(ev["provider"])       # o gateway que mandou o evento traduz o status
         target = gw.invoice_status(event, payment)
         where = await _resolve(conn, payment, ev["provider"])
-        current = await conn.fetchval("select status from billing.invoices where provider_payment_id = $1", payment["id"])
+        found = await _invoice_by_charge(conn, payment["id"], ev["provider"])
+        current = found["status"] if found else None
         if where is None or where == WAITING:
             return WAITING                              # quem chamou agenda a próxima tentativa (run_event)
 
@@ -639,8 +665,8 @@ async def process_event(event_id: str) -> str:
 
     tenant_id, sub_id = where
     async with system_tx() as conn:
-        cur = await conn.fetchval("select status from billing.invoices where provider_payment_id = $1 for update",
-                                  payment["id"])
+        found = await _invoice_by_charge(conn, payment["id"], ev["provider"], lock=True)
+        cur = found["status"] if found else None
         note = None
         if cur is None or target == cur or target in ALLOWED.get(cur, set()):
             new = target
@@ -652,28 +678,32 @@ async def process_event(event_id: str) -> str:
             note = f"transição {cur} → {target} não aplicada: aguardando conciliação"
         fresh = new == target                          # evento antigo não sobrescreve valores e datas
         amount = to_cents(payment.get("value") or 0)   # o gateway manda reais; aqui vira centavos uma vez só
-        inv = await conn.fetchrow(
-            """insert into billing.invoices (tenant_id, subscription_id, provider, provider_payment_id, description, amount_cents,
-                 net_amount_cents, due_date, status, billing_type, invoice_url, bank_slip_url, paid_at)
-               values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-                       case when $9 = 'paid' then coalesce($13::date::timestamptz, now()) end)
-               on conflict (provider_payment_id) do update set
-                 status = excluded.status,
-                 subscription_id = coalesce(billing.invoices.subscription_id, excluded.subscription_id),
-                 amount_cents = case when $14 then excluded.amount_cents else billing.invoices.amount_cents end,
-                 net_amount_cents = case when $14 then excluded.net_amount_cents else billing.invoices.net_amount_cents end,
-                 due_date = case when $14 then excluded.due_date else billing.invoices.due_date end,
-                 billing_type = case when $14 then excluded.billing_type else billing.invoices.billing_type end,
-                 invoice_url = coalesce(excluded.invoice_url, billing.invoices.invoice_url),
-                 bank_slip_url = coalesce(excluded.bank_slip_url, billing.invoices.bank_slip_url),
-                 paid_at = case when excluded.status = 'paid' then coalesce(billing.invoices.paid_at, excluded.paid_at)
-                                else billing.invoices.paid_at end,
-                 updated_at = now()
-               returning id, amount_cents, paid_at, kind, due_date""",
-            tenant_id, sub_id, ev["provider"], payment["id"], payment.get("description"),
-            amount, to_cents(payment.get("netValue")), date.fromisoformat(payment["dueDate"]), new,
-            payment.get("billingType"), payment.get("invoiceUrl"), payment.get("bankSlipUrl"),
-            date.fromisoformat(payment["paymentDate"]) if payment.get("paymentDate") else None, fresh)
+        fields = (amount, to_cents(payment.get("netValue")), date.fromisoformat(payment["dueDate"]), new,
+                  payment.get("billingType"), payment.get("invoiceUrl"), payment.get("bankSlipUrl"),
+                  date.fromisoformat(payment["paymentDate"]) if payment.get("paymentDate") else None)
+        if found:                                       # a fatura é achada pela tentativa (ADR-006)
+            inv = await conn.fetchrow(
+                """update billing.invoices set
+                     status = $7,
+                     subscription_id = coalesce(subscription_id, $2),
+                     amount_cents = case when $3 then $4 else amount_cents end,
+                     net_amount_cents = case when $3 then $5 else net_amount_cents end,
+                     due_date = case when $3 then $6 else due_date end,
+                     billing_type = case when $3 then $8 else billing_type end,
+                     invoice_url = coalesce($9, invoice_url),
+                     bank_slip_url = coalesce($10, bank_slip_url),
+                     paid_at = case when $7 = 'paid' then coalesce(paid_at, $11::date::timestamptz, now()) else paid_at end,
+                     updated_at = now()
+                   where id = $1 returning id, amount_cents, paid_at, kind, due_date""",
+                found["id"], sub_id, fresh, *fields)
+        else:
+            inv = await conn.fetchrow(
+                """insert into billing.invoices (tenant_id, subscription_id, provider, description, amount_cents,
+                     net_amount_cents, due_date, status, billing_type, invoice_url, bank_slip_url, paid_at)
+                   values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+                           case when $8 = 'paid' then coalesce($12::date::timestamptz, now()) end)
+                   returning id, amount_cents, paid_at, kind, due_date""",
+                tenant_id, sub_id, ev["provider"], payment.get("description"), *fields)
         # ADR-006: a cobrança no gateway (tentativa) e o dinheiro que entrou ou voltou (pagamento).
         attempt_id = await _attempt(conn, gw, inv["id"], tenant_id, payment["id"], new, amount,
                                     payment.get("billingType"), payment.get("invoiceUrl"), payment.get("bankSlipUrl"), fresh)
@@ -835,12 +865,15 @@ async def simulate(tenant_id: UUID, invoice_id: UUID, event: Literal["paid", "ov
         await _require_billing(conn, tenant_id)
     async with system_tx() as conn:
         inv = await conn.fetchrow(
-            """select i.*, s.provider_subscription_id from billing.invoices i
-               left join billing.subscriptions s on s.id = i.subscription_id where i.tenant_id = $1 and i.id = $2""",
+            f"""select i.*, {_LAST_ATTEMPT} as charge_id,
+                      (select r.external_id from billing.external_references r where r.entity_type = 'subscription'
+                         and r.entity_id = i.subscription_id order by r.created_at desc limit 1) as subscription_ref
+               from billing.invoices i where i.tenant_id = $1 and i.id = $2""",
             tenant_id, invoice_id)
-    if inv is None:
+    if inv is None or inv["charge_id"] is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Fatura não encontrada")
-    payment = {"id": inv["provider_payment_id"], "subscription": inv["provider_subscription_id"],
+    # Cobrança avulsa (DEC-FIN-F) não pertence à assinatura recorrente no gateway, como no Asaas.
+    payment = {"id": inv["charge_id"], "subscription": inv["subscription_ref"] if inv["kind"] == "subscription" else None,
                "value": to_reais(inv["amount_cents"]), "dueDate": inv["due_date"].isoformat(),
                "status": "RECEIVED" if event == "paid" else "OVERDUE", "billingType": inv["billing_type"],
                "paymentDate": date.today().isoformat() if event == "paid" else None, "description": inv["description"],

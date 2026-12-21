@@ -131,29 +131,25 @@ async def admin_assistant(body: AssistantIn, claims: dict = Depends(current_clai
     if not ai.enabled():
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "Assistente indisponível: configure ANTHROPIC_API_KEY no .env da API.")
-    s = get_settings()
     actions: list[dict] = []
-    messages = [{"role": m.role, "content": m.text} for m in body.messages]
-    while messages and messages[0]["role"] != "user":
-        messages = messages[1:]
-    runner = ai.client().beta.messages.tool_runner(
-        model=s.claude_model,
-        max_tokens=6000,
-        system=f"{SYSTEM}\n\nHoje é {date.today().isoformat()}.",
+    result = await ai.run_tools(
+        use="admin_assistant",
+        system=ai.system_blocks(SYSTEM, dynamic=f"Hoje é {date.today().isoformat()}."),
         tools=_tools(claims, actions),
-        messages=messages,
+        messages=ai.to_messages(body.messages),
+        max_tokens=6000,
         max_iterations=8,
-        output_config={"effort": s.assistant_effort},
-        betas=[ai.FALLBACK_BETA],
-        fallbacks="default",
+        effort=get_settings().assistant_effort,
+        user_id=claims["sub"],
     )
-    try:
-        final = await runner.until_done()
-    except HTTPException:
-        raise
-    except Exception as exc:   # noqa: BLE001
-        log.exception("Falha no assistente do backoffice")
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "O assistente não respondeu. Tente de novo.") from exc
-    if final.stop_reason == "refusal":
+    if result.refused:
         return {"reply": "Não consigo ajudar com esse pedido.", "actions": actions}
-    return {"reply": ai.text_of(final).strip(), "actions": actions}
+    return {"reply": result.reply, "actions": actions}
+
+
+@router.get("/ai-usage")
+async def ai_usage(days: int = 30, claims: dict = Depends(current_claims)):
+    """Uso da IA por empresa e assistente: perguntas, falhas, tokens e taxa de cache. Só agregado."""
+    async with user_tx(claims) as conn:
+        await _require(conn)
+        return _plain(await conn.fetch("select * from platform.admin_ai_usage($1)", days))

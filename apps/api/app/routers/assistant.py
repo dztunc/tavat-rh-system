@@ -170,31 +170,19 @@ async def assistant(tenant_id: UUID, body: AssistantIn, claims: dict = Depends(c
     if not allowed:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Somente RH e gerentes")
 
-    s = get_settings()
     actions: list[dict] = []
-    today = date.today().isoformat()
-    messages = [{"role": m.role, "content": m.text} for m in body.messages]
-    if messages[0]["role"] != "user":
-        messages = messages[1:]
-    runner = ai.client().beta.messages.tool_runner(
-        model=s.claude_model,
-        max_tokens=8000,
-        system=f"{SYSTEM}\n\nHoje é {today}.",
+    result = await ai.run_tools(
+        use="assistant",
+        system=ai.system_blocks(SYSTEM, dynamic=f"Hoje é {date.today().isoformat()}."),
         tools=_tools(claims, tenant_id, actions),
-        messages=messages,
+        messages=ai.to_messages(body.messages),
+        max_tokens=8000,
         max_iterations=8,
-        output_config={"effort": s.assistant_effort},
-        betas=[ai.FALLBACK_BETA],
-        fallbacks="default",
+        effort=get_settings().assistant_effort,
+        tenant_id=tenant_id,
+        user_id=claims["sub"],
     )
-    try:
-        final = await runner.until_done()
-    except HTTPException:
-        raise
-    except Exception as exc:   # noqa: BLE001
-        log.exception("Falha no assistente")
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "O assistente não respondeu. Tente de novo.") from exc
-    if final.stop_reason == "refusal":
+    if result.refused:
         return {"reply": "Não consigo ajudar com esse pedido. Posso montar ou revisar escalas da sua equipe.",
                 "actions": actions}
-    return {"reply": ai.text_of(final).strip(), "actions": actions}
+    return {"reply": result.reply, "actions": actions}

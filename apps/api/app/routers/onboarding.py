@@ -98,11 +98,12 @@ async def turn(body: TurnIn):
         f"Campo atual: {body.field}\nPergunta feita: {body.question}\n"
         f"<mensagem_da_pessoa>\n{body.value}\n</mensagem_da_pessoa>"
     )
+    usage = ai.Usage("onboarding")
     try:
         msg = await ai.client().beta.messages.create(
             model=s.claude_model,
             max_tokens=1024,
-            system=SYSTEM,
+            system=ai.system_blocks(SYSTEM),
             messages=[{"role": "user", "content": prompt}],
             output_config={"effort": s.onboarding_effort, "format": {"type": "json_schema", "schema": SCHEMA}},
             betas=[ai.FALLBACK_BETA],
@@ -110,13 +111,18 @@ async def turn(body: TurnIn):
         )
     except Exception:   # noqa: BLE001 — qualquer falha cai no roteiro local
         log.exception("Claude indisponível no onboarding")
+        await usage.save("error")
         return {"enabled": False}
+    usage.add(msg)
     if msg.stop_reason in ("refusal", "max_tokens"):
+        await usage.save("refusal" if msg.stop_reason == "refusal" else "empty", msg.stop_reason)
         return {"enabled": False}
     try:
         out = json.loads(ai.text_of(msg))
     except ValueError:
+        await usage.save("empty", msg.stop_reason)
         return {"enabled": False}
+    await usage.save("ok", msg.stop_reason)
     return {"enabled": True, "intent": out["intent"], "value": out["value"].strip(),
             "reply": [r for r in out["reply"] if r.strip()][:2]}
 

@@ -196,40 +196,29 @@ async def help_assistant(body: HelpIn, request: Request, claims: dict = Depends(
     if await _count_today(claims["sub"]) > s.docs_ai_daily_limit:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
                             f"Você chegou ao limite de {s.docs_ai_daily_limit} perguntas por hoje. A busca continua aberta.")
+    messages = ai.to_messages(body.messages)
     docs = await docs_text()
     who = await _who(claims)
     actions: list[dict] = []
-    messages = [{"role": m.role, "content": m.text} for m in body.messages]
-    while messages and messages[0]["role"] != "user":
-        messages = messages[1:]
-    if not messages:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Envie uma pergunta.")
-    system = [
-        {"type": "text", "text": SYSTEM},
-        {"type": "text", "text": f"<documentacao>\n{docs or '(documentação indisponível agora)'}\n</documentacao>",
-         "cache_control": {"type": "ephemeral"}},
-        {"type": "text", "text": f"Hoje é {date.today().isoformat()}. Quem pergunta: {who}."
-                                 + (f" Página aberta: {body.page}." if body.page else "")},
-    ]
-    runner = ai.client().beta.messages.tool_runner(
-        model=s.claude_model,
-        max_tokens=4000,
-        system=system,
+    result = await ai.run_tools(
+        use="docs",
+        system=ai.system_blocks(
+            SYSTEM,
+            f"<documentacao>\n{docs or '(documentação indisponível agora)'}\n</documentacao>",
+            dynamic=f"Hoje é {date.today().isoformat()}. Quem pergunta: {who}."
+                    + (f" Página aberta: {body.page}." if body.page else ""),
+        ),
         tools=_tools(request, actions),
         messages=messages,
+        max_tokens=4000,
         max_iterations=6,
-        output_config={"effort": s.docs_effort},
-        betas=[ai.FALLBACK_BETA],
-        fallbacks="default",
+        effort=s.docs_effort,
+        user_id=claims["sub"],
+        error_message="A IA não respondeu. Tente de novo.",
     )
-    try:
-        final = await runner.until_done()
-    except Exception as exc:   # noqa: BLE001
-        log.exception("Falha no agente da documentação")
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "A IA não respondeu. Tente de novo.") from exc
-    if final.stop_reason == "refusal":
+    if result.refused:
         return {"reply": "Não consigo ajudar com esse pedido.", "actions": []}
-    return {"reply": ai.text_of(final).strip(), "actions": actions}
+    return {"reply": result.reply, "actions": actions}
 
 
 class RequestIn(BaseModel):
